@@ -111,8 +111,10 @@ with TestSession() as db:
 
     member = User(id=uuid.uuid4(), firebase_uid="member-uid", name="Meena",
                   email="meena@example.com", phone="9876543210")
+    # Staff access needs a verified email (copied from the sign-in token)
     staff = User(id=uuid.uuid4(), firebase_uid="staff-uid", name="Staff",
-                 email="staff@gigezee.test", phone="9876543211")
+                 email="staff@gigezee.test", phone="9876543211",
+                 email_verified=True)
     helper_user = User(id=uuid.uuid4(), firebase_uid="helper-uid", name="Ravi",
                        email="ravi@example.com", phone="9876543212", role="PARTNER")
     other_user = User(id=uuid.uuid4(), firebase_uid="other-uid", name="Other",

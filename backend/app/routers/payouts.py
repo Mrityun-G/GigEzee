@@ -25,7 +25,8 @@ from app.models.service import Service
 from app.models.user import User
 from app.app_config import setting
 from app.razorpay_client import razorpay_request, to_paise
-from app.routers.escalations import require_admin
+from app import audit
+from app.authz import require_permission
 
 
 # =========================================================
@@ -1137,7 +1138,8 @@ def pending_withdrawal(db: Session, withdrawal_id: UUID) -> PartnerWithdrawal:
 
 @router.get("/admin/withdrawals")
 def admin_withdrawals(
-    admin: User = Depends(require_admin),
+    # Finance only: the response carries full bank account numbers
+    admin: User = Depends(require_permission("finance")),
     db: Session = Depends(get_db)
 ):
     rows = (
@@ -1172,13 +1174,18 @@ def admin_withdrawals(
 def mark_withdrawal_paid(
     data: PaidRequest,
     withdrawal_id: UUID,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_permission("finance")),
     db: Session = Depends(get_db)
 ):
     withdrawal = pending_withdrawal(db, withdrawal_id)
 
     close_withdrawal(withdrawal, PAID)
     withdrawal.utr = data.utr.strip().upper()
+    audit.record(
+        db, admin, "withdrawal.paid", "withdrawal", withdrawal.id,
+        f"Marked ₹{withdrawal.amount:,.2f} paid (UTR {withdrawal.utr})",
+        {"partner_id": withdrawal.partner_id, "amount": withdrawal.amount, "utr": withdrawal.utr}
+    )
     db.commit()
 
     return withdrawal_response(withdrawal)
@@ -1188,7 +1195,7 @@ def mark_withdrawal_paid(
 def reject_withdrawal(
     data: RejectRequest,
     withdrawal_id: UUID,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_permission("finance")),
     db: Session = Depends(get_db)
 ):
     withdrawal = pending_withdrawal(db, withdrawal_id)
@@ -1196,6 +1203,11 @@ def reject_withdrawal(
     close_withdrawal(withdrawal, REJECTED)
     withdrawal.rejection_reason = data.reason.strip()
     give_back_jobs(db, withdrawal)
+    audit.record(
+        db, admin, "withdrawal.reject", "withdrawal", withdrawal.id,
+        f"Rejected ₹{withdrawal.amount:,.2f}: {withdrawal.rejection_reason}",
+        {"partner_id": withdrawal.partner_id, "amount": withdrawal.amount}
+    )
     db.commit()
 
     return withdrawal_response(withdrawal)

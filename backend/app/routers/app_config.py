@@ -7,10 +7,11 @@ from sqlalchemy.orm import Session
 from app.app_config import (
     CONTENT, SETTINGS, content, save_value, setting, text_setting
 )
+from app import audit
+from app.authz import require_permission
 from app.config import IVR_PHONE_NUMBER
 from app.database import get_db
 from app.models.user import User
-from app.routers.escalations import require_admin
 from app.tax import gst_in_force, is_valid_gstin
 
 
@@ -61,10 +62,15 @@ class SettingsUpdate(BaseModel):
 @router.put("/admin/settings")
 def update_settings(
     data: SettingsUpdate,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_permission("settings")),
     db: Session = Depends(get_db)
 ):
     values = data.model_dump(exclude_none=True)
+    before = public_config()
+
+    # Check everything before saving anything, so a bad value can't leave
+    # half the change saved
+    gstin = None
 
     if "gstin" in values:
         gstin = values.pop("gstin").strip().upper()
@@ -75,8 +81,6 @@ def update_settings(
                 detail="That GSTIN isn't valid. It has 15 characters, e.g. 29ABCDE1234F1Z5."
             )
 
-        save_value(db, "gstin", gstin, admin.email)
-
     for key, value in values.items():
         spec = SETTINGS[key]
 
@@ -86,7 +90,31 @@ def update_settings(
                 detail=f"{key.replace('_', ' ')} must be between {spec['min']} and {spec['max']}"
             )
 
-        save_value(db, key, round(value, 2), admin.email)
+    changes = {}
+
+    if gstin is not None:
+        changes["gstin"] = gstin
+
+    changes.update({key: round(value, 2) for key, value in values.items()})
+
+    audit.record(
+        db, admin, "settings.update", "settings", None,
+        "Changed " + ", ".join(
+            f"{key.replace('_', ' ')} {before.get(key)!r} -> {value!r}"
+            for key, value in changes.items()
+        ) if changes else "Saved settings with no changes",
+        {"before": {key: before.get(key) for key in changes}, "after": changes}
+    )
+
+    if "gstin" in changes:
+        save_value(db, "gstin", changes.pop("gstin"), admin.email)
+
+    for key, value in changes.items():
+        save_value(db, key, value, admin.email)
+
+    # save_value commits each value; this saves the audit entry when
+    # nothing changed
+    db.commit()
 
     return public_config()
 
@@ -124,7 +152,7 @@ CONTENT_ITEM = {
 def update_content(
     key: str,
     items: list[dict],
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_permission("settings")),
     db: Session = Depends(get_db)
 ):
     model = CONTENT_ITEM.get(key)
@@ -154,6 +182,11 @@ def update_content(
                 detail=f"These reasons can be renamed but not removed: {', '.join(sorted(missing))}"
             )
 
+    audit.record(
+        db, admin, "content.update", "content", key,
+        f"Updated the app's {key.replace('_', ' ')} ({len(cleaned)} entries)",
+        {"entries": len(cleaned)}
+    )
     save_value(db, key, cleaned, admin.email)
 
     return content(key)

@@ -6,7 +6,7 @@ from typing import Optional, Union
 from uuid import UUID
 from datetime import datetime
 
-from app.authz import is_admin, owns_partner, require_user
+from app.authz import has_permission, is_admin, owns_partner, require_user
 from app.database import get_db
 from app.models.booking import Booking
 from app.models.booking_detail import (
@@ -604,7 +604,7 @@ def require_order_party(db: Session, caller: User, data: BookingSync) -> None:
     moves along, so either may call this - but nobody else, or a stranger
     could rewrite the status, the bill or the rating on someone's job.
     """
-    if is_admin(caller):
+    if has_permission(caller, "bookings"):
         return
 
     customer = resolve_customer(db, data.customer_id)

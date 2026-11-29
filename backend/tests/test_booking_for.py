@@ -73,9 +73,15 @@ def _db():
 
 api.dependency_overrides[get_db] = _db
 
-# /services/with-partners is signed-in only now: a partner's details
-# aren't public. Stand in for the Firebase check the app does.
-api.dependency_overrides[current_firebase_uid] = lambda: "test-member-uid"
+# Every call is signed in now, and each one is checked against the
+# account it touches, so the test signs in as whoever would really make
+# the call: the partner for their own services, the parent for their
+# booking. Stand in for the Firebase check the app does.
+def as_user(uid):
+    api.dependency_overrides[current_firebase_uid] = lambda: uid
+
+
+as_user("test-member-uid")
 client = TestClient(api)
 SYNC = [r.path for r in sync_r.router.routes if r.path.endswith("/sync")][0]
 BILL = [r.path for r in sync_r.router.routes
@@ -193,6 +199,8 @@ db.add(partner)
 db.commit()
 
 # ---------- Police verification gate ----------
+# The partner adds services to their own profile
+as_user(p_user.firebase_uid)
 r = client.post("/partner-services/", json={"partner_id": str(partner.id),
                                             "service_id": str(child_care.id)})
 check("unverified partner can't add Child Care (403)", r.status_code == 403, r.text)
@@ -233,6 +241,8 @@ partner.police_verification_status = "VERIFIED"
 db.commit()
 
 # ---------- Booking sync: booked for my child, 6 hours ----------
+# The parent's app syncs their own booking
+as_user(member.firebase_uid)
 start = datetime.utcnow().replace(microsecond=0) + timedelta(days=1)
 base = {
     "customer_id": str(member.id), "partner_id": str(partner.id),
@@ -278,9 +288,12 @@ r = client.get(f"/partners/{partner.id}/busy-slots")
 check("busy slot for the care booking lasts 6 hrs",
       r.status_code == 200 and any(hours(s) == 6 for s in r.json()), r.text[:300])
 
+# The overview is the partner's own dashboard
+as_user(p_user.firebase_uid)
 r = client.get(f"/partners/{partner.id}/overview")
 check("overview's upcoming job shows 360 min",
       r.status_code == 200 and '"duration_minutes":360' in r.text.replace(" ", ""), r.text[:400])
+as_user(member.firebase_uid)
 
 # ---------- Self booking & bad input ----------
 r = client.post(SYNC, json=dict(base, firebase_order_id="ord-self",

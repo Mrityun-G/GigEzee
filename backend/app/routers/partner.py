@@ -6,11 +6,13 @@ from urllib.parse import quote
 from pydantic import BaseModel, Field
 from datetime import datetime, timedelta
 
+from app import audit
 from app.auth import current_firebase_uid
 from app.authz import (
-    is_admin,
+    has_permission,
     require_admin,
     require_own_partner,
+    require_permission,
     require_user,
 )
 from app.database import get_db
@@ -24,7 +26,6 @@ from app.models.booking_detail import BookingDetail
 from app.models.service import Service
 from app.routers.partner_service import resolve_partner
 from app.routers.payment import calculate_split
-from app.routers.escalations import require_admin
 from app.schemas.partner import PartnerCreate, PartnerResponse
 from app.tax import booking_tax
 from app.working_hours import (
@@ -46,7 +47,7 @@ def create_partner(
     db: Session = Depends(get_db),
     caller: User = Depends(require_user)
 ):
-    if partner_data.user_id != caller.id and not is_admin(caller):
+    if partner_data.user_id != caller.id and not has_permission(caller, "partners"):
         raise HTTPException(
             status_code=403,
             detail="You can only create your own partner profile."
@@ -246,7 +247,7 @@ async def upload_police_certificate(
 @router.get("/{identifier}/police-certificate")
 def download_police_certificate(
     identifier: UUID,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_permission("documents")),
     db: Session = Depends(get_db)
 ):
     # For admins reviewing the certificate before approving it. Nobody
@@ -263,6 +264,13 @@ def download_police_certificate(
             status_code=404,
             detail="No police certificate uploaded"
         )
+
+    audit.record(
+        db, admin, "document.view", "partner", partner.id,
+        "Opened the police clearance certificate",
+        {"document_type": POLICE_CERTIFICATE}
+    )
+    db.commit()
 
     return document_file_response(document)
 
@@ -379,7 +387,7 @@ async def upload_id_document(
 def download_id_document(
     identifier: UUID,
     kind: str,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_permission("documents")),
     db: Session = Depends(get_db)
 ):
     # For staff checking the document. Nobody else may read it - not
@@ -394,6 +402,13 @@ def download_id_document(
 
     if not document:
         raise HTTPException(status_code=404, detail="Not uploaded")
+
+    audit.record(
+        db, admin, "document.view", "partner", partner.id,
+        f"Opened the {kind.replace('_', ' ')} document",
+        {"document_type": document_type}
+    )
+    db.commit()
 
     return document_file_response(document)
 

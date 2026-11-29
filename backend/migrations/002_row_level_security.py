@@ -47,6 +47,16 @@ TABLES = (
     "complaints",
     "partner_escalations",
     "client_errors",
+    # Added since the first run; re-running the script closes them too
+    "booking_recipients",
+    "partner_withdrawals",
+    "photos",
+    "diagnoses",
+    "notifications",
+    "app_config",
+    "admin_staff",
+    "admin_audit_log",
+    "user_sign_ins",
 )
 
 # The roles Supabase hands out to browsers. `service_role` is left alone:

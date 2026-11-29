@@ -22,6 +22,8 @@ from app.models.photo import Photo
 from app.models.notification import Notification
 from app.models.app_config import AppConfig
 from app.models.client_error import ClientError
+from app.models.diagnosis import Diagnosis
+from app.models.staff import AdminAuditLog, StaffMember, UserSignIn
 
 from app.routers.user import router as user_router
 from app.routers.partner import router as partner_router
@@ -43,6 +45,11 @@ from app.routers.app_config import router as app_config_router
 from app.app_config import seed_app_config
 from app.routers.client_errors import router as client_errors_router
 from app.routers.speech import router as speech_router
+from app.routers.admin_core import router as admin_core_router
+from app.routers.admin_people import router as admin_people_router
+from app.routers.admin_ops import router as admin_ops_router
+from app.routers.admin_money import router as admin_money_router
+from app.routers.admin_insight import router as admin_insight_router
 
 from app.escalations import start_sweeper
 from app.rate_limit import RateLimitMiddleware
@@ -102,6 +109,13 @@ app.include_router(app_config_router)
 app.include_router(client_errors_router)
 app.include_router(speech_router)
 
+# The admin dashboard (/admin in the web app)
+app.include_router(admin_core_router)
+app.include_router(admin_people_router)
+app.include_router(admin_ops_router)
+app.include_router(admin_money_router)
+app.include_router(admin_insight_router)
+
 
 # Create database tables
 Base.metadata.create_all(bind=engine)
@@ -157,7 +171,12 @@ with engine.begin() as connection:
         "ALTER TABLE users "
         "ADD COLUMN IF NOT EXISTS language VARCHAR NOT NULL DEFAULT 'en', "
         "ADD COLUMN IF NOT EXISTS notifications_enabled "
-        "BOOLEAN NOT NULL DEFAULT true; "
+        "BOOLEAN NOT NULL DEFAULT true, "
+        # Copied from the sign-in token at each sign-in (app/sign_ins.py)
+        "ADD COLUMN IF NOT EXISTS email_verified "
+        "BOOLEAN NOT NULL DEFAULT false, "
+        "ADD COLUMN IF NOT EXISTS sign_in_provider VARCHAR, "
+        "ADD COLUMN IF NOT EXISTS last_sign_in_at TIMESTAMP; "
         "ALTER TABLE services "
         "ADD COLUMN IF NOT EXISTS icon VARCHAR, "
         "ADD COLUMN IF NOT EXISTS bg_color VARCHAR, "
@@ -189,7 +208,19 @@ with engine.begin() as connection:
         "ALTER TABLE photos ADD CONSTRAINT photos_firebase_order_id_fkey "
         "FOREIGN KEY (firebase_order_id) "
         "REFERENCES booking_details (firebase_order_id); "
-        "END IF; END $$"
+        "END IF; END $$; "
+        # The staff tables hold staff emails, IP addresses and everyone's
+        # sign-in history. Supabase serves every public table on its REST
+        # API to anyone with the anon key unless row level security is on,
+        # so they're closed the moment they exist (the backend owns them,
+        # and an owner bypasses RLS). Same as migrations/002_row_level_security.py.
+        "DO $$ DECLARE t text; r text; BEGIN "
+        "FOREACH t IN ARRAY ARRAY['admin_staff', 'admin_audit_log', 'user_sign_ins'] LOOP "
+        "EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t); "
+        "FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP "
+        "IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN "
+        "EXECUTE format('REVOKE ALL ON public.%I FROM %I', t, r); "
+        "END IF; END LOOP; END LOOP; END $$"
     ))
 
 

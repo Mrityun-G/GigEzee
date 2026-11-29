@@ -7,16 +7,18 @@ data? Every router depends on something here, so a new endpoint can't
 quietly ship without an owner check.
 """
 
+from typing import Optional
 from uuid import UUID
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.auth import current_firebase_uid
 from app.config import ADMIN_EMAILS
 from app.database import get_db
 from app.models.partner import Partner
+from app.models.staff import StaffMember
 from app.models.user import User
 
 
@@ -43,17 +45,151 @@ def require_user(
 
 # =========================================================
 # GigEzee STAFF
+# Owners are the addresses in GIGEZEE_ADMIN_EMAILS. Owners add everyone
+# else from the admin dashboard (the admin_staff table) with a role, and
+# the role decides what they may do. Every check needs the email to be
+# verified: the address is copied from the sign-in token, and an
+# unverified one only proves somebody typed it.
 # =========================================================
 
+OWNER = "OWNER"
+ADMIN = "ADMIN"
+FINANCE = "FINANCE"
+SUPPORT = "SUPPORT"
+VIEWER = "VIEWER"
+
+# What each permission lets a staff member do, in the dashboard's words
+PERMISSIONS = {
+    "view": "See dashboards and records",
+    "documents": "Open partners' ID and police documents",
+    "partners": "Verify, deactivate or reactivate partners",
+    "trust": "Decide complaints and escalations",
+    "emergency": "Assign and close emergency requests",
+    "bookings": "Change bookings and reviews for customers",
+    "finance": "Pay or reject withdrawals and see bank details",
+    "services": "Change services and prices",
+    "communications": "Read booking chats",
+    "notify": "Send notifications to users",
+    "export": "Download reports",
+    "database": "Browse the raw database tables",
+    "accounts": "Refresh sign-in data from Firebase",
+    "settings": "Change app settings and content",
+    "audit": "See the staff audit trail",
+    "staff": "Add or remove staff and change roles",
+}
+
+ROLE_PERMISSIONS = {
+    OWNER: frozenset(PERMISSIONS),
+    ADMIN: frozenset(PERMISSIONS) - {"staff"},
+    FINANCE: frozenset({"view", "finance", "export"}),
+    SUPPORT: frozenset({"view", "trust", "emergency", "communications", "notify"}),
+    VIEWER: frozenset({"view"}),
+}
+
+ROLE_LABELS = {
+    OWNER: "Owner",
+    ADMIN: "Admin",
+    FINANCE: "Finance",
+    SUPPORT: "Support",
+    VIEWER: "Viewer",
+}
+
+ROLE_DESCRIPTIONS = {
+    OWNER: "Everything, including adding staff. Owners are set in GIGEZEE_ADMIN_EMAILS.",
+    ADMIN: "Everything except managing staff.",
+    FINANCE: "Payments, payouts and withdrawals, and report downloads.",
+    SUPPORT: "Complaints, emergencies, booking chats and notifications.",
+    VIEWER: "Read-only access to the dashboards.",
+}
+
+
+def staff_role(user: Optional[User]) -> Optional[str]:
+    """The user's staff role, or None when they aren't staff."""
+    if user is None or not getattr(user, "email_verified", False):
+        return None
+
+    email = (user.email or "").strip().lower()
+
+    if not email:
+        return None
+
+    if email in ADMIN_EMAILS:
+        return OWNER
+
+    db = object_session(user)
+
+    if db is None:
+        return None
+
+    member = db.get(StaffMember, email)
+
+    if member and member.active and member.role in ROLE_PERMISSIONS:
+        return member.role
+
+    return None
+
+
 def is_admin(user: User) -> bool:
-    return (user.email or "").strip().lower() in ADMIN_EMAILS
+    """Any GigEzee staff member, whatever their role."""
+    return staff_role(user) is not None
 
 
-def require_admin(user: User = Depends(require_user)) -> User:
-    if not is_admin(user):
+def has_permission(user: User, permission: str) -> bool:
+    role = staff_role(user)
+    return bool(role) and permission in ROLE_PERMISSIONS[role]
+
+
+def client_ip(request: Optional[Request]) -> Optional[str]:
+    """The caller's address, for the audit trail (Render sits behind a proxy)."""
+    if request is None:
+        return None
+
+    forwarded = request.headers.get("X-Forwarded-For", "")
+
+    if forwarded:
+        return forwarded.split(",")[0].strip()[:64]
+
+    return request.client.host if request.client else None
+
+
+def _staff_or_403(user: User, request: Request) -> str:
+    role = staff_role(user)
+
+    if not role:
         raise HTTPException(status_code=403, detail="GigEzee staff only")
 
+    # Read by app.audit when the endpoint records what this person did
+    user.audit_ip = client_ip(request)
+
+    return role
+
+
+def require_admin(request: Request, user: User = Depends(require_user)) -> User:
+    """Any staff member. Use require_permission for anything that changes data."""
+    _staff_or_403(user, request)
     return user
+
+
+def require_permission(permission: str):
+    """FastAPI dependency: a staff member whose role includes `permission`."""
+    if permission not in PERMISSIONS:
+        raise ValueError(f"Unknown permission {permission}")
+
+    def dependency(request: Request, user: User = Depends(require_user)) -> User:
+        role = _staff_or_403(user, request)
+
+        if permission not in ROLE_PERMISSIONS[role]:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"Your role ({ROLE_LABELS[role]}) can't do this: "
+                    f"{PERMISSIONS[permission].lower()}."
+                )
+            )
+
+        return user
+
+    return dependency
 
 
 # =========================================================
@@ -87,12 +223,12 @@ def require_own_partner(
 ) -> Partner:
     """
     The partner record at `identifier`, but only if the caller is that
-    partner (or GigEzee staff). Used for everything that changes a
-    partner's own settings, money or documents.
+    partner (or staff allowed to manage partners). Used for everything
+    that changes a partner's own settings, money or documents.
     """
     partner = partner_or_404(db, identifier)
 
-    if not owns_partner(user, partner) and not is_admin(user):
+    if not owns_partner(user, partner) and not has_permission(user, "partners"):
         raise HTTPException(
             status_code=403,
             detail="You can only change your own partner profile."

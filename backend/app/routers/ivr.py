@@ -13,7 +13,7 @@ from app.database import get_db
 from app.ivr.flow import Reply, handle_call
 from app.ivr.speech import NUMBER_WORDS, SPEECH_LANGUAGES
 from app.models.user import User
-from app.routers.escalations import require_admin
+from app.authz import require_permission
 
 
 # =========================================================
@@ -44,7 +44,8 @@ class SimulatedKeys(BaseModel):
 @router.post("/simulate")
 def simulate_call(
     data: SimulatedKeys,
-    admin: User = Depends(require_admin),
+    # The simulated caller's menu makes real bookings for that number
+    admin: User = Depends(require_permission("bookings")),
     db: Session = Depends(get_db)
 ):
     reply = handle_call(db, f"sim-{data.call_id}", data.phone, data.digits, data.speech)
