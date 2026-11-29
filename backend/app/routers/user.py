@@ -1,10 +1,11 @@
 from datetime import datetime
+from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 from uuid import UUID
 
-from app.auth import current_firebase_uid
+from app.auth import current_firebase_claims, current_firebase_uid, token_email
 from app.authz import require_self, require_user
 from app.database import get_db
 from app.models.booking import Booking
@@ -13,6 +14,7 @@ from app.models.partner_document import PartnerDocument
 from app.models.user import User
 from app.models.partner import Partner
 from app.schemas.user import UserCreate, UserResponse, UserUpdate
+from app.sign_ins import record_sign_in
 from app.supabase_storage import StorageUnavailable, upload as storage_upload
 
 
@@ -59,6 +61,37 @@ def ensure_partner_profile(
     return partner
 
 
+def verified_identity(claims: dict, user_data: UserCreate) -> str:
+    """
+    The email to store for this sign-in, taken from the signed token.
+
+    The request body is only a request: the app sends the email it shows,
+    but anyone can send any email. Staff access is decided by email, so
+    a body email would let somebody claim a staff address that hadn't
+    signed up yet. The token's email is the one Firebase issued.
+    """
+    if user_data.firebase_uid != claims["sub"]:
+        raise HTTPException(
+            status_code=403,
+            detail="This sign-in doesn't match the account being synced."
+        )
+
+    email = token_email(claims)
+
+    if not email:
+        raise HTTPException(
+            status_code=400,
+            detail="This sign-in has no email address. Please sign in with email or Google."
+        )
+
+    return email
+
+
+def portal_for(user_data: UserCreate) -> str:
+    # The login page they used: the partner app sends PARTNER
+    return "partner" if (user_data.role or "").upper() == "PARTNER" else "member"
+
+
 # --------------------------------------------------
 # CREATE USER
 # --------------------------------------------------
@@ -67,18 +100,21 @@ def ensure_partner_profile(
 def create_user(
     user_data: UserCreate,
     db: Session = Depends(get_db),
-    firebase_uid: str = Depends(current_firebase_uid)
+    claims: dict = Depends(current_firebase_claims),
+    user_agent: Optional[str] = Header(default=None)
 ):
     # The account being created has to be the one that signed in, so a
     # caller can't mint a profile for somebody else's Firebase uid.
-    if user_data.firebase_uid != firebase_uid:
+    if user_data.firebase_uid != claims["sub"]:
         raise HTTPException(
             status_code=403,
             detail="You can only create your own profile."
         )
 
+    email = verified_identity(claims, user_data)
+
     existing_user = db.query(User).filter(
-        User.email == user_data.email
+        User.email == email
     ).first()
 
     if existing_user:
@@ -90,13 +126,14 @@ def create_user(
     new_user = User(
         firebase_uid=user_data.firebase_uid,
         name=user_data.name,
-        email=user_data.email,
+        email=email,
         phone=user_data.phone,
         avatar=user_data.avatar,
         role=user_data.role
     )
 
     db.add(new_user)
+    record_sign_in(db, new_user, claims, portal_for(user_data), user_agent)
     db.commit()
     db.refresh(new_user)
 
@@ -117,16 +154,14 @@ def create_user(
 def sync_user(
     user_data: UserCreate,
     db: Session = Depends(get_db),
-    firebase_uid: str = Depends(current_firebase_uid)
+    claims: dict = Depends(current_firebase_claims),
+    user_agent: Optional[str] = Header(default=None)
 ):
-    # The uid comes from the signed token, never from the body: otherwise
-    # anyone could re-point another person's account at their own login by
-    # posting that account's email with their uid.
-    if user_data.firebase_uid != firebase_uid:
-        raise HTTPException(
-            status_code=403,
-            detail="This sign-in doesn't match the account being synced."
-        )
+    # The uid and the email come from the signed token, never from the
+    # body: otherwise anyone could re-point another person's account at
+    # their own login, or give their account a staff member's address.
+    email = verified_identity(claims, user_data)
+    portal = portal_for(user_data)
 
     # ----------------------------------------------
     # EXISTING FIREBASE USER
@@ -145,7 +180,7 @@ def sync_user(
     if existing_user:
 
         existing_user.name = user_data.name
-        existing_user.email = user_data.email
+        existing_user.email = email
 
         if user_data.phone is not None:
             existing_user.phone = user_data.phone
@@ -153,6 +188,7 @@ def sync_user(
         if user_data.avatar is not None:
             existing_user.avatar = user_data.avatar
 
+        record_sign_in(db, existing_user, claims, portal, user_agent)
         db.commit()
         db.refresh(existing_user)
 
@@ -171,7 +207,7 @@ def sync_user(
     existing_email = (
         db.query(User)
         .filter(
-            User.email == user_data.email
+            User.email == email
         )
         .first()
     )
@@ -203,6 +239,7 @@ def sync_user(
         if user_data.avatar is not None:
             existing_email.avatar = user_data.avatar
 
+        record_sign_in(db, existing_email, claims, portal, user_agent)
         db.commit()
         db.refresh(existing_email)
 
@@ -221,13 +258,14 @@ def sync_user(
     new_user = User(
         firebase_uid=user_data.firebase_uid,
         name=user_data.name,
-        email=user_data.email,
+        email=email,
         phone=user_data.phone,
         avatar=user_data.avatar,
         role=user_data.role
     )
 
     db.add(new_user)
+    record_sign_in(db, new_user, claims, portal, user_agent)
     db.commit()
     db.refresh(new_user)
 

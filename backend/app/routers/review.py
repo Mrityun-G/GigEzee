@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from uuid import UUID
 
-from app.authz import is_admin, require_admin, require_user
+from app.authz import has_permission, require_admin, require_user
 from app.database import get_db
 from app.models.review import Review
 from app.models.booking import Booking
@@ -24,7 +24,7 @@ def create_review(
     caller: User = Depends(require_user)
 ):
     # Only the customer who had the work done can rate it
-    if review_data.user_id != caller.id and not is_admin(caller):
+    if review_data.user_id != caller.id and not has_permission(caller, "bookings"):
         raise HTTPException(
             status_code=403,
             detail="You can only review your own booking."

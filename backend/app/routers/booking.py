@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from uuid import UUID
 import random
 
-from app.authz import is_admin, require_booking_party, require_user
+from app.authz import has_permission, is_admin, require_booking_party, require_user
 from app.database import get_db
 from app.models.booking import Booking
 from app.models.user import User
@@ -28,7 +28,7 @@ def create_booking(
     caller: User = Depends(require_user)
 ):
     # A booking is made by the customer it belongs to
-    if booking_data.user_id != caller.id and not is_admin(caller):
+    if booking_data.user_id != caller.id and not has_permission(caller, "bookings"):
         raise HTTPException(
             status_code=403,
             detail="You can only book for yourself."

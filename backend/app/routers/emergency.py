@@ -2,7 +2,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from uuid import UUID
 
-from app.authz import is_admin, require_admin, require_user
+from app import audit
+from app.authz import (
+    has_permission,
+    is_admin,
+    require_admin,
+    require_permission,
+    require_user,
+)
 from app.database import get_db
 from app.models.emergency import EmergencyRequest
 from app.models.user import User
@@ -26,7 +33,7 @@ def create_emergency_request(
     db: Session = Depends(get_db),
     caller: User = Depends(require_user)
 ):
-    if emergency_data.user_id != caller.id and not is_admin(caller):
+    if emergency_data.user_id != caller.id and not has_permission(caller, "emergency"):
         raise HTTPException(
             status_code=403,
             detail="You can only raise an emergency for yourself."
@@ -117,7 +124,7 @@ def assign_emergency_partner(
     request_id: UUID,
     partner_id: UUID,
     db: Session = Depends(get_db),
-    caller: User = Depends(require_admin)
+    caller: User = Depends(require_permission("emergency"))
 ):
 
     request = db.query(EmergencyRequest).filter(
@@ -143,6 +150,12 @@ def assign_emergency_partner(
     request.assigned_partner_id = partner_id
     request.status = "ASSIGNED"
 
+    partner_user = db.get(User, partner.user_id)
+    audit.record(
+        db, caller, "emergency.assign", "emergency", request.id,
+        f"Assigned {partner_user.name if partner_user else 'a partner'} to a {request.service_type} emergency",
+        {"partner_id": partner_id}
+    )
     db.commit()
     db.refresh(request)
 

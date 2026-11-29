@@ -7,12 +7,18 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, aliased
 
+from app import audit
 from app.auth import current_firebase_uid
 from app.authz import (  # noqa: F401  (re-exported for older imports)
+    PERMISSIONS,
+    ROLE_LABELS,
+    ROLE_PERMISSIONS,
     is_admin,
     require_admin,
+    require_permission,
     require_user,
     signed_in_user,
+    staff_role,
 )
 from app.config import (
     COMPLAINT_RESPONSE_HOURS,
@@ -375,7 +381,14 @@ def admin_me(
     firebase_uid: str = Depends(current_firebase_uid),
     db: Session = Depends(get_db)
 ):
-    return {"is_admin": is_admin(signed_in_user(db, firebase_uid))}
+    role = staff_role(signed_in_user(db, firebase_uid))
+
+    return {
+        "is_admin": role is not None,
+        "role": role,
+        "role_label": ROLE_LABELS.get(role),
+        "permissions": sorted(ROLE_PERMISSIONS.get(role, ())),
+    }
 
 
 @router.get("/admin/escalations")
@@ -527,7 +540,7 @@ class PoliceVerificationDecision(BaseModel):
 def decide_police_verification(
     partner_id: UUID,
     data: PoliceVerificationDecision,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_permission("partners")),
     db: Session = Depends(get_db)
 ):
     partner = db.get(Partner, partner_id)
@@ -552,6 +565,12 @@ def decide_police_verification(
     partner.police_rejection_reason = (
         rejection_reason if data.status == "REJECTED" else None
     )
+    audit.record(
+        db, admin, "partner.police_verification", "partner", partner.id,
+        f"Police verification {data.status.lower()}"
+        + (f": {rejection_reason}" if rejection_reason else ""),
+        {"status": data.status, "reason": rejection_reason or None}
+    )
     db.commit()
 
     return {
@@ -565,7 +584,7 @@ def decide_police_verification(
 def decide_id_verification(
     partner_id: UUID,
     data: PoliceVerificationDecision,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_permission("partners")),
     db: Session = Depends(get_db)
 ):
     """Approve the partner's Aadhaar, PAN and Voter ID (customers then see
@@ -596,6 +615,12 @@ def decide_id_verification(
         rejection_reason if data.status == "REJECTED" else None
     )
     partner.is_verified = data.status == "VERIFIED"
+    audit.record(
+        db, admin, "partner.id_verification", "partner", partner.id,
+        f"ID documents {data.status.lower()}"
+        + (f": {rejection_reason}" if rejection_reason else ""),
+        {"status": data.status, "reason": rejection_reason or None}
+    )
     db.commit()
 
     return {
@@ -617,7 +642,7 @@ class ComplaintDecision(BaseModel):
 def decide_complaint(
     complaint_id: UUID,
     data: ComplaintDecision,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_permission("trust")),
     db: Session = Depends(get_db)
 ):
     complaint = get_complaint(db, complaint_id)
@@ -643,6 +668,13 @@ def decide_complaint(
             severity=data.severity
         )
 
+    audit.record(
+        db, admin, "complaint.decide", "complaint", complaint.id,
+        f"Complaint {complaint.status.lower()} ({reason_label(complaint.reason)})"
+        + (f": {complaint.admin_note}" if complaint.admin_note else ""),
+        {"decision": data.decision, "severity": data.severity,
+         "booking_id": complaint.booking_id, "partner_id": complaint.partner_id}
+    )
     db.commit()
 
     return complaint_response(complaint)
@@ -658,7 +690,7 @@ class ManualEscalation(BaseModel):
 @router.post("/admin/escalations")
 def create_manual_escalation(
     data: ManualEscalation,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_permission("trust")),
     db: Session = Depends(get_db)
 ):
     partner = db.get(Partner, data.partner_id)
@@ -687,6 +719,11 @@ def create_manual_escalation(
             detail="This job has already been escalated by GigEzee."
         )
 
+    audit.record(
+        db, admin, "partner.escalate", "partner", partner.id,
+        f"{escalation.severity.title()} added: {escalation.reason}",
+        {"severity": escalation.severity, "booking_id": data.booking_id}
+    )
     db.commit()
 
     return escalation_response(escalation)
@@ -700,7 +737,7 @@ class Overturn(BaseModel):
 def overturn_escalation(
     escalation_id: UUID,
     data: Overturn,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_permission("trust")),
     db: Session = Depends(get_db)
 ):
     escalation = db.get(PartnerEscalation, escalation_id)
@@ -717,6 +754,11 @@ def overturn_escalation(
 
     db.flush()
     refresh_suspension(db, db.get(Partner, escalation.partner_id), new_strike=False)
+    audit.record(
+        db, admin, "escalation.overturn", "partner", escalation.partner_id,
+        f"{escalation.severity.title()} overturned: {escalation.overturn_note}",
+        {"escalation_id": escalation.id}
+    )
     db.commit()
 
     return escalation_response(escalation)
@@ -745,7 +787,7 @@ def admin_partner_response(partner: Partner) -> dict:
 def deactivate_partner(
     partner_id: UUID,
     data: Deactivation,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_permission("partners")),
     db: Session = Depends(get_db)
 ):
     partner = db.get(Partner, partner_id)
@@ -761,6 +803,11 @@ def deactivate_partner(
     # Stop new requests reaching them straight away
     partner.is_online = False
 
+    audit.record(
+        db, admin, "partner.deactivate", "partner", partner.id,
+        f"Deactivated: {partner.deactivation_reason}",
+        {"reason": partner.deactivation_reason}
+    )
     db.commit()
 
     return admin_partner_response(partner)
@@ -769,7 +816,7 @@ def deactivate_partner(
 @router.post("/admin/partners/{partner_id}/reactivate")
 def reactivate_partner(
     partner_id: UUID,
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_permission("partners")),
     db: Session = Depends(get_db)
 ):
     partner = db.get(Partner, partner_id)
@@ -783,6 +830,7 @@ def reactivate_partner(
     partner.deactivated_at = None
     partner.deactivation_reason = None
 
+    audit.record(db, admin, "partner.reactivate", "partner", partner.id, "Reactivated")
     db.commit()
 
     return admin_partner_response(partner)

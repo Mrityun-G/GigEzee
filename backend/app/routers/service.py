@@ -12,7 +12,8 @@ from app.models.service import Service
 from app.models.partner_service import PartnerService
 from app.models.partner import Partner
 from app.models.user import User
-from app.authz import require_admin, require_user
+from app import audit
+from app.authz import require_permission, require_user
 from app.escalations import can_take_bookings
 from app.presence import is_present
 from app.working_hours import working_hours_fields
@@ -58,7 +59,7 @@ def haversine_km(lat1, lng1, lat2, lng2) -> float:
 def create_service(
     service_data: ServiceCreate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin)
+    admin: User = Depends(require_permission("services"))
 ):
     new_service = Service(
         **service_data.model_dump(exclude={"category"}),
@@ -68,6 +69,12 @@ def create_service(
     )
 
     db.add(new_service)
+    db.flush()
+    audit.record(
+        db, admin, "service.create", "service", new_service.id,
+        f"Added the {new_service.title} service at ₹{new_service.price:g}",
+        service_data.model_dump()
+    )
     db.commit()
     db.refresh(new_service)
 
@@ -91,7 +98,7 @@ def update_service(
     service_id: UUID,
     changes: ServiceUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin)
+    admin: User = Depends(require_permission("services"))
 ):
     service = db.get(Service, service_id)
 
@@ -101,9 +108,33 @@ def update_service(
             detail="Service not found"
         )
 
-    for field, value in changes.model_dump(exclude_unset=True).items():
+    values = changes.model_dump(exclude_unset=True)
+
+    if "price" in values and (values["price"] is None or values["price"] < 0):
+        raise HTTPException(status_code=422, detail="A price can't be below ₹0.")
+
+    if "duration_minutes" in values and values["duration_minutes"] is not None and not 15 <= values["duration_minutes"] <= 24 * 60:
+        raise HTTPException(status_code=422, detail="A duration must be between 15 minutes and 24 hours.")
+
+    # These can't be empty; the tiles and partner matching use them
+    for field in ("title", "category"):
+        if field in values and not (values[field] or "").strip():
+            raise HTTPException(status_code=422, detail=f"The service needs a {field}.")
+
+    before = {field: getattr(service, field) for field in values}
+
+    for field, value in values.items():
         setattr(service, field, value)
 
+    audit.record(
+        db, admin, "service.update", "service", service.id,
+        f"Changed {service.title}: " + ", ".join(
+            f"{field.replace('_', ' ')} {before[field]!r} -> {value!r}"
+            for field, value in values.items() if before[field] != value
+        ) if any(before[field] != value for field, value in values.items())
+        else f"Saved {service.title} with no changes",
+        {"before": before, "after": values}
+    )
     db.commit()
     db.refresh(service)
 

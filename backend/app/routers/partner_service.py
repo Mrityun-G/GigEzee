@@ -3,7 +3,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from uuid import UUID
 
-from app.authz import is_admin, owns_partner, require_user
+from app.authz import has_permission, owns_partner, require_user
 from app.database import get_db
 from app.models.partner import Partner
 from app.models.user import User
@@ -41,8 +41,8 @@ def resolve_partner(
 
 
 def require_service_owner(caller: User, partner: Partner) -> None:
-    """Only a partner (or GigEzee staff) may change that partner's listings."""
-    if not owns_partner(caller, partner) and not is_admin(caller):
+    """Only a partner (or staff who manage partners) may change their listings."""
+    if not owns_partner(caller, partner) and not has_permission(caller, "partners"):
         raise HTTPException(
             status_code=403,
             detail="You can only change your own services."

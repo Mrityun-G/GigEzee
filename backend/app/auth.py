@@ -4,7 +4,7 @@ from typing import Optional
 import jwt
 import requests
 from cryptography.x509 import load_pem_x509_certificate
-from fastapi import Header, HTTPException
+from fastapi import Depends, Header, HTTPException
 
 from app.config import firebase_project_id
 
@@ -104,11 +104,35 @@ def verify_firebase_token(token: str) -> dict:
     return claims
 
 
-def current_firebase_uid(
+def current_firebase_claims(
     authorization: Optional[str] = Header(default=None)
-) -> str:
-    """FastAPI dependency: the Firebase uid of the signed-in caller."""
+) -> dict:
+    """
+    FastAPI dependency: everything the caller's signed token says - uid,
+    email, whether Firebase has seen that email verified, and how they
+    signed in (claims["firebase"]["sign_in_provider"]: "google.com",
+    "password", ...). Use these, never the request body, for anything
+    that decides who someone is.
+    """
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Please sign in first")
 
-    return verify_firebase_token(authorization.split(" ", 1)[1].strip())["sub"]
+    return verify_firebase_token(authorization.split(" ", 1)[1].strip())
+
+
+def current_firebase_uid(
+    claims: dict = Depends(current_firebase_claims)
+) -> str:
+    """FastAPI dependency: the Firebase uid of the signed-in caller."""
+    return claims["sub"]
+
+
+def token_email(claims: dict) -> Optional[str]:
+    """The email address the token was issued for, if it has one."""
+    email = (claims.get("email") or "").strip()
+    return email or None
+
+
+def sign_in_provider(claims: dict) -> Optional[str]:
+    """How the caller signed in: "google.com", "password", "phone"..."""
+    return (claims.get("firebase") or {}).get("sign_in_provider") or None

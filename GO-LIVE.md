@@ -124,6 +124,45 @@ arrive branded as a Firebase project and land in spam.
   location; partners also submit identity documents. Account deletion is
   in Settings → Delete Account, which the form asks about.
 
+## 9. The admin dashboard
+
+The staff dashboard is at **`/admin`** on the web app (e.g.
+`https://your-site.vercel.app/admin`). It has 18 sections: overview,
+database explorer, users and partners, services, bookings, money, trust
+and safety, AI, locations, notifications, marketing, support, emergencies,
+reports, system monitoring, staff and permissions, and settings.
+
+- **Who gets in.** Everyone in `GIGEZEE_ADMIN_EMAILS` is an *owner*. Owners
+  add everyone else under **Admin & Permissions** with a role (Admin,
+  Finance, Support or Viewer); the role decides what they can change, and
+  the server checks it on every request.
+- **Verified email only.** Staff access needs the sign-in email to be
+  verified. Google accounts always are; email-and-password staff click the
+  link Firebase sends. Staff already using the in-app staff screen must
+  sign in again once after this update, which records that their email is
+  verified.
+- **Google sign-in on the dashboard** opens Google in a pop-up, which
+  Firebase only allows on listed domains: Firebase console →
+  **Authentication → Settings → Authorized domains** → add the Vercel
+  domain. Email and password works without it.
+- **Firebase service account.** Booking chats, the live order view and
+  "Refresh sign-in methods from Firebase" read Firebase, so Render needs
+  `FIREBASE_SERVICE_ACCOUNT` and `FIREBASE_DATABASE_URL` (the same ones
+  phone booking uses). Without them those three say so; nothing else is
+  affected.
+- **New tables** (`admin_staff`, `admin_audit_log`, `user_sign_ins`) are
+  created on the next deploy with row level security already on. Re-run
+  step 1 afterwards anyway: its list now covers every table.
+- **Audit trail.** Every change staff make, and every time they open an ID
+  document, a booking chat, a raw table or a report download, is recorded
+  with who, when and from where.
+- **Try it locally without touching real data:**
+  `cd backend` → `.venv\Scripts\python tests\dev_admin_demo.py`, then in
+  the project folder run the dev server with `VITE_ADMIN_DEMO=1` and
+  `VITE_BACKEND_URL=http://127.0.0.1:8011`, and open
+  `http://localhost:5173/admin.html`. It uses made-up data on a throwaway
+  SQLite file.
+
 ---
 
 ## Still open

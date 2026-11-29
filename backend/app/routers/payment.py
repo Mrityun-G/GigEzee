@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.auth import current_firebase_uid
-from app.authz import is_admin, require_user
+from app.authz import has_permission, require_user
 
 from app.config import (
     RAZORPAY_KEY_ID,
@@ -77,7 +77,7 @@ def require_paying_customer(caller: User, booking) -> None:
     still the customer's private business - and nobody else should be
     able to open orders against it.
     """
-    if booking.user_id != caller.id and not is_admin(caller):
+    if booking.user_id != caller.id and not has_permission(caller, "finance"):
         raise HTTPException(
             status_code=403,
             detail="This booking isn't yours to pay."

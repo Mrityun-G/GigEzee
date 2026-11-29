@@ -1,0 +1,126 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* The staff dashboard is a desktop tool, so unlike the phone app (index.css)
+   it keeps its scrollbars and uses the full window. */
+
+:root {
+  /* Chart tokens: the validated reference palette (see the dataviz notes in
+     src/admin/charts.jsx), on the white card surface */
+  --surface: #ffffff;
+  --page: #f5f6f8;
+  --ink: #0b1c30;
+  --ink-2: #52514e;
+  --ink-muted: #898781;
+  --grid: #e1e0d9;
+  --axis: #c3c2b7;
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --status-good: #0ca30c;
+  --status-warning: #fab219;
+  --status-serious: #ec835a;
+  --status-critical: #d03b3b;
+  color-scheme: light;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  font-family: 'Plus Jakarta Sans', 'Noto Sans Tamil', 'Noto Sans Kannada', system-ui, sans-serif;
+  background: var(--page);
+  color: var(--ink);
+}
+
+#admin-root {
+  min-height: 100vh;
+}
+
+/* Numbers that line up in columns */
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Thin, quiet scrollbars for wide tables */
+.admin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+.admin-scroll::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+
+.admin-scroll::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 8px;
+}
+
+/* A drawer sliding in from the right */
+@keyframes admin-slide-in {
+  from { transform: translateX(24px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+.admin-drawer {
+  animation: admin-slide-in 160ms ease-out both;
+}
+
+@keyframes admin-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.admin-fade {
+  animation: admin-fade-in 160ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-drawer,
+  .admin-fade {
+    animation: none;
+  }
+}
+
+.leaflet-container {
+  font-family: inherit;
+}
+
+.leaflet-control-attribution {
+  font-size: 10px;
+}
+
+/* Print / "Save as PDF": only the report itself */
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  body {
+    background: #ffffff;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-area {
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  .print-break {
+    break-before: page;
+  }
+}
+
+.print-only {
+  display: none;
+}
