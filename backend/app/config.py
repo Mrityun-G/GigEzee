@@ -46,6 +46,12 @@ _env_legacy = _setting
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
+# Set by the test runner (tests/run-all.mjs). backend/.env holds the live
+# Firebase, Razorpay and Supabase keys, and some of them are read straight
+# from the file; with this on, nothing reaches a live service whatever the
+# environment says.
+NO_LIVE_SERVICES = os.getenv("GIGEZEE_NO_LIVE_SERVICES", "").strip() == "1"
+
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 
 SUPABASE_SERVICE_ROLE_KEY = os.getenv(

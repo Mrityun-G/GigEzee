@@ -123,3 +123,17 @@ export const uploadRepairPhoto = async (file, folder, label) => {
 // Only real links are kept in the permanent record; an inline fallback
 // copy lives on the live order only
 export const isHostedPhoto = (url) => /^https?:\/\//i.test(String(url || ''));
+
+// A photo address that is safe to put in a link or an <img>: a hosted
+// photo or the app's own inline JPEG/PNG/WebP copy. The live order can be
+// written by either phone, so anything else - a javascript: address above
+// all, which React 18 would run when the link is tapped - is dropped.
+export const safePhotoLink = (url) => {
+  const value = String(url || '').trim();
+
+  if (isHostedPhoto(value) || /^data:image\/(jpeg|png|webp);base64,/i.test(value)) {
+    return value;
+  }
+
+  return '';
+};

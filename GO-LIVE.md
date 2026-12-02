@@ -55,11 +55,13 @@ firebase deploy --only database,storage
 Check the result in the Firebase console: **Realtime Database → Rules**
 should no longer warn that the database is public.
 
-> Known gap, noted in `firebase/database.rules.json`: a signed-in user
-> can still read another user's order if they know its id. Closing it
-> needs `customerUid` and `partnerUid` (Firebase uids) written onto each
-> order, because the order currently carries Supabase UUIDs that
-> `auth.uid` cannot be compared against. Worth doing next.
+> Since the December 2026 QA pass the rules let only the customer and
+> the partner on a booking see its request, order, chat and call. They
+> depend on `partnerOwners/`, which the backend writes, so deploy them
+> **after** the backend and the backfill script, in the order given in
+> `reports/FINAL_QA_REPORT.md` §6. Orders from older app versions keep
+> the old any-signed-in-user rule until `rulesConfig/legacyClients` is
+> set to `false` in the console.
 
 ## 4. Set the backend environment variables
 

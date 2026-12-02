@@ -1,6 +1,32 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { authorizedFetch } from '../lib/authorizedFetch';
+import { shrinkPhoto } from './PartnerJobPanel';
+
+// What the evidence store accepts (backend/app/evidence_store.py)
+const COMPLAINT_FILE_TYPES =
+  'image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime';
+
+// While GigEzee or the partner may still act on the complaint, the
+// customer can keep adding photos or a short video of the problem
+const OPEN_COMPLAINT = ['OPEN', 'RESPONDED', 'NEEDS_REVIEW', 'ESCALATED'];
+
+// Stored privately with the booking, for the partner's reply and for
+// GigEzee staff; the customer's own job only (backend checks)
+const uploadComplaintFile = async (orderId, chosen) => {
+  const file = await shrinkPhoto(chosen);
+  const form = new FormData();
+  form.append('file', file, file.name || 'complaint');
+  form.append('stage', 'COMPLAINT');
+  form.append('category', 'COMPLAINT');
+  form.append('captured_at', String(chosen.lastModified || Date.now()));
+
+  await authorizedFetch(`/jobs/${encodeURIComponent(orderId)}/evidence`, {
+    method: 'POST',
+    body: form,
+    timeoutMs: 180000
+  });
+};
 
 // Used until the reasons stored by GigEzee staff load
 export const COMPLAINT_REASONS = [
@@ -78,6 +104,61 @@ export const ComplaintPanel = ({ bill, viewer, onChanged }) => {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [photo, setPhoto] = useState(null);
+  const canAttach = Boolean(bill.firebase_order_id);
+
+  // Report the problem, then attach the photo the customer picked (if any)
+  const report = async () => {
+    setBusy(true);
+    setError('');
+
+    try {
+      await authorizedFetch('/complaints', {
+        method: 'POST',
+        body: JSON.stringify({ booking_id: bill.booking_id, reason, description: text })
+      });
+
+      let message = 'Problem reported. The partner has been asked to reply.';
+
+      if (photo && canAttach) {
+        try {
+          await uploadComplaintFile(bill.firebase_order_id, photo);
+          message = 'Problem reported with your photo. The partner has been asked to reply.';
+        } catch (uploadError) {
+          message = `Problem reported, but the photo didn't upload (${uploadError.message}). You can add it again below.`;
+        }
+      }
+
+      showToast(message);
+      setFormOpen(false);
+      setText('');
+      setPhoto(null);
+      onChanged?.();
+    } catch (sendError) {
+      setError(sendError.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addFile = async (event) => {
+    const chosen = event.target.files?.[0];
+    event.target.value = '';
+
+    if (!chosen || !canAttach) return;
+
+    setBusy(true);
+    setError('');
+
+    try {
+      await uploadComplaintFile(bill.firebase_order_id, chosen);
+      showToast('Added to your complaint. GigEzee and the partner can see it.');
+    } catch (uploadError) {
+      setError(uploadError.message);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const send = async (path, body, successMessage) => {
     setBusy(true);
@@ -142,6 +223,21 @@ export const ComplaintPanel = ({ bill, viewer, onChanged }) => {
           className="w-full text-xs border border-slate-200 rounded-lg p-2"
         />
 
+        {canAttach && (
+          <label className="flex items-center gap-2 text-[11px] font-semibold text-[#0b1c30] border border-dashed border-slate-300 rounded-lg p-2 cursor-pointer">
+            <span className="material-symbols-outlined text-[16px] text-slate-500">add_a_photo</span>
+            <span className="truncate">
+              {photo ? photo.name || 'Photo chosen' : 'Add a photo or video (optional)'}
+            </span>
+            <input
+              type="file"
+              accept={COMPLAINT_FILE_TYPES}
+              className="sr-only"
+              onChange={(event) => setPhoto(event.target.files?.[0] || null)}
+            />
+          </label>
+        )}
+
         {error && <p className="text-[11px] text-red-500">{error}</p>}
 
         <div className="flex gap-2">
@@ -156,13 +252,7 @@ export const ComplaintPanel = ({ bill, viewer, onChanged }) => {
           <button
             type="button"
             disabled={busy}
-            onClick={() =>
-              send(
-                '/complaints',
-                { booking_id: bill.booking_id, reason, description: text },
-                'Problem reported. The partner has been asked to reply.'
-              )
-            }
+            onClick={report}
             className="flex-1 text-[11px] font-bold text-white bg-red-500 rounded-lg py-2 disabled:opacity-60"
           >
             {busy ? 'Sending...' : 'Report'}
@@ -269,6 +359,21 @@ export const ComplaintPanel = ({ bill, viewer, onChanged }) => {
             Escalate to GigEzee
           </button>
         </div>
+      )}
+
+      {/* Customer adds photos or a video while the complaint is open */}
+      {!isPartner && canAttach && OPEN_COMPLAINT.includes(complaint.status) && (
+        <label className="w-full flex items-center justify-center gap-1 text-[11px] font-bold text-[#0b1c30] border border-dashed border-slate-300 rounded-lg py-2 cursor-pointer">
+          <span className="material-symbols-outlined text-[15px]">add_a_photo</span>
+          {busy ? 'Uploading...' : 'Add a photo or video'}
+          <input
+            type="file"
+            accept={COMPLAINT_FILE_TYPES}
+            className="sr-only"
+            disabled={busy}
+            onChange={addFile}
+          />
+        </label>
       )}
 
       {/* Customer can also close an open complaint if it sorted itself out */}

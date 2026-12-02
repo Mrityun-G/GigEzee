@@ -183,7 +183,40 @@ def get_for_order(
     if not record:
         return None
 
+    # The member's photo and notes go to the member and the partner on
+    # this job (and staff), not to anyone who knows the order id
+    if record.created_by != firebase_uid and not _is_order_party(db, order_id, firebase_uid):
+        raise HTTPException(status_code=403, detail="This booking isn't yours.")
+
     return diagnosis_response(record)
+
+
+def _is_order_party(db: Session, order_id: str, firebase_uid: str) -> bool:
+    from app.authz import is_admin
+    from app.models.booking import Booking
+    from app.models.booking_detail import BookingDetail
+    from app.models.partner import Partner
+    from app.models.user import User
+
+    caller = db.query(User).filter(User.firebase_uid == firebase_uid).first()
+
+    if caller is None:
+        return False
+
+    if is_admin(caller):
+        return True
+
+    detail = db.query(BookingDetail).filter(BookingDetail.firebase_order_id == order_id).first()
+    booking = db.get(Booking, detail.booking_id) if detail else None
+
+    if booking is None:
+        return False
+
+    if booking.user_id == caller.id:
+        return True
+
+    partner = db.get(Partner, booking.partner_id)
+    return partner is not None and partner.user_id == caller.id
 
 
 @router.get("/{diagnosis_id}/photo")

@@ -130,6 +130,11 @@ def _record(db, user_id, booking_id, channel, template, destination, status,
 
 
 def _twilio_send(to: str, body: str) -> str:
+    from app.config import NO_LIVE_SERVICES
+
+    if NO_LIVE_SERVICES:
+        raise RuntimeError("SMS is switched off (GIGEZEE_NO_LIVE_SERVICES)")
+
     sid = _env("TWILIO_ACCOUNT_SID")
     payload = {"To": to, "Body": body}
 
@@ -203,6 +208,11 @@ def send_sms(
 
 
 def _smtp_send(to: str, subject: str, body: str) -> None:
+    from app.config import NO_LIVE_SERVICES
+
+    if NO_LIVE_SERVICES:
+        raise RuntimeError("Email is switched off (GIGEZEE_NO_LIVE_SERVICES)")
+
     message = EmailMessage()
     message["From"] = _env("SMTP_FROM")
     message["To"] = to

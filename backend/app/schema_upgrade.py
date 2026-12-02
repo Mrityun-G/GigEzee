@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 
 MIGRATION = Path(__file__).resolve().parent.parent / "migrations" / "003_marketplace.sql"
 
+# Applied after 003, in the same transaction: unique guards that are only
+# added once the data allows them (see the file)
+INTEGRITY = Path(__file__).resolve().parent.parent / "migrations" / "004_integrity.sql"
+
 NEW_TABLES = {
     "admin_sessions", "booking_verifications", "verification_attempts",
     "booking_service_reports", "booking_status_history", "service_evidence",
@@ -43,7 +47,7 @@ def apply_marketplace_migration(engine: Engine) -> None:
         Base.metadata.create_all(bind=engine)
         return
 
-    sql = MIGRATION.read_text(encoding="utf-8")
+    sql = MIGRATION.read_text(encoding="utf-8") + "\n" + INTEGRITY.read_text(encoding="utf-8")
 
     # Straight to the driver with no parameters at all: the file uses
     # format('%I') inside its $$ blocks, which any parameter handling would

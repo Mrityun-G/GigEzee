@@ -1,8 +1,12 @@
+import logging
+import math
+import re
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
-from typing import Optional, Union
+from typing import Literal, Optional, Union
 from uuid import UUID
 from datetime import datetime
 
@@ -15,13 +19,16 @@ from app.models.booking_detail import (
     BookingDetail, BookingExtraCharge, BookingRecipient
 )
 from app.models.partner import Partner
+from app.models.partner_service import PartnerService
 from app.models.review import Review
 from app.models.service import Service
 from app.models.user import User
 from app.routers.partner_service import resolve_partner
 from app.routers.payment import calculate_split
 from app.routers.escalations import complaints_by_booking
-from app.tax import booking_tax, gst_in_force, tax_problem
+from app.tax import booking_tax, gst_in_force, gst_lines, tax_problem
+
+logger = logging.getLogger(__name__)
 
 
 # =========================================================
@@ -42,10 +49,10 @@ Timestamp = Optional[Union[int, float, str]]
 
 
 class ExtraChargeSync(BaseModel):
-    firebase_charge_id: str
-    item: str
-    amount: float
-    status: str = "PENDING"
+    firebase_charge_id: str = Field(min_length=1, max_length=128)
+    item: str = Field(max_length=200)
+    amount: float = Field(ge=0, le=1_000_000)
+    status: Literal["PENDING", "APPROVED", "DECLINED"] = "PENDING"
     photo_url: Optional[str] = None
     created_at: Timestamp = None
     responded_at: Timestamp = None
@@ -174,7 +181,51 @@ def booking_status_for(data: BookingSync) -> str:
     return status
 
 
-def create_booking_record(db: Session, data: BookingSync):
+# Who is syncing, as far as the bill is concerned
+CUSTOMER, PARTNER, STAFF, SERVER = "CUSTOMER", "PARTNER", "STAFF", "SERVER"
+
+# Phone bookings: the customer answers extra parts on the phone menu, the
+# server writes the answer to the live order and the partner's app is the
+# only device that syncs it (see app/ivr/phone_bookings.py)
+PHONE_SOURCE = "PHONE"
+
+# Elder & Pets, Child Care: priced by the hour. Same test as the app's
+# isCareService (src/lib/bookFor.js).
+CARE_TITLE = re.compile(r"child|baby|nanny|sitter", re.IGNORECASE)
+
+# Rupees of slack between the app's bill and the catalog, for rounding
+PRICE_TOLERANCE = 1.0
+
+
+def is_care_service(service: Service) -> bool:
+    return (service.tag or "").lower() == "care" or bool(CARE_TITLE.search(service.title or ""))
+
+
+def lowest_bill(db: Session, service: Service, partner: Partner, duration_minutes: Optional[int]) -> float:
+    """
+    The least a booking of this service with this partner can cost before
+    GST: the lower of the catalog price and the partner's own price,
+    pro rata for the hours booked on care services (as the app's
+    priceForHours does), plus the trust fee.
+    """
+    prices = [float(service.price or 0)]
+    offer = db.query(PartnerService).filter(
+        PartnerService.partner_id == partner.id,
+        PartnerService.service_id == service.id
+    ).first()
+
+    if offer is not None and offer.price_override is not None:
+        prices.append(float(offer.price_override))
+
+    price = min(prices)
+
+    if duration_minutes and is_care_service(service):
+        price = math.floor(price * duration_minutes / (service.duration_minutes or 60) + 0.5)
+
+    return price + setting("trust_fee")
+
+
+def create_booking_record(db: Session, data: BookingSync, caller: Optional[User] = None):
     user = resolve_customer(db, data.customer_id)
 
     if not user:
@@ -202,6 +253,22 @@ def create_booking_record(db: Session, data: BookingSync):
             status_code=404,
             detail="Service not found"
         )
+
+    # The app works the bill out; the server makes sure it isn't below what
+    # the service costs. Phone bookings (no caller) are priced by the server.
+    if caller is not None:
+        taxable = (data.total_amount or 0.0) - (data.cgst or 0.0) - (data.sgst or 0.0)
+        floor = lowest_bill(db, service, partner, data.duration_minutes)
+
+        if taxable + PRICE_TOLERANCE < floor:
+            logger.warning(
+                "Booking %s refused: bill %.2f below the catalog %.2f",
+                data.firebase_order_id, taxable, floor
+            )
+            raise HTTPException(
+                status_code=409,
+                detail="The price of this service has changed. Please go back and book again."
+            )
 
     booking = Booking(
         user_id=user.id,
@@ -240,7 +307,23 @@ def create_booking_record(db: Session, data: BookingSync):
     return booking, detail
 
 
-def sync_extra_charges(db: Session, booking: Booking, data: BookingSync) -> float:
+ANSWERED = ("APPROVED", "DECLINED")
+
+
+def sync_extra_charges(
+    db: Session, booking: Booking, data: BookingSync, role: str = SERVER,
+    detail: Optional[BookingDetail] = None
+) -> float:
+    """
+    Extra parts, with who may do what: the partner adds a part and sets its
+    price, the customer approves or declines it, and an answer is final.
+    Neither side can change the other's part of it by syncing.
+    """
+    adds_parts = role in (PARTNER, STAFF, SERVER)
+    answers = role in (CUSTOMER, STAFF, SERVER) or (
+        role == PARTNER and detail is not None and detail.source == PHONE_SOURCE
+    )
+
     for charge in data.extra_charges:
         record = db.query(BookingExtraCharge).filter(
             BookingExtraCharge.booking_id == booking.id,
@@ -248,18 +331,35 @@ def sync_extra_charges(db: Session, booking: Booking, data: BookingSync) -> floa
         ).first()
 
         if not record:
+            # Customers never add parts to their own bill
+            if not adds_parts:
+                continue
+
             record = BookingExtraCharge(
                 booking_id=booking.id,
-                firebase_charge_id=charge.firebase_charge_id
+                firebase_charge_id=charge.firebase_charge_id,
+                status="PENDING"
             )
             db.add(record)
+            record.item = charge.item
+            record.amount = charge.amount
+            record.created_at = parse_timestamp(charge.created_at)
 
-        record.item = charge.item
-        record.amount = charge.amount
-        record.status = charge.status
+        elif record.status in ANSWERED:
+            # The customer's answer stands, at the price they answered
+            record.photo_url = record.photo_url or photo_link(charge.photo_url)
+            continue
+
+        elif adds_parts:
+            # Still waiting for the customer: the partner may correct it
+            record.item = charge.item
+            record.amount = charge.amount
+
+        if answers and charge.status in ANSWERED:
+            record.status = charge.status
+            record.responded_at = parse_timestamp(charge.responded_at) or datetime.utcnow()
+
         record.photo_url = photo_link(charge.photo_url) or record.photo_url
-        record.created_at = parse_timestamp(charge.created_at)
-        record.responded_at = parse_timestamp(charge.responded_at)
 
     # Total from every stored charge, not just the ones in this request
     db.flush()
@@ -308,8 +408,14 @@ def sync_gst(detail: BookingDetail, data: BookingSync) -> None:
     detail.sgst_amount = sgst
 
 
-def sync_review(db: Session, booking: Booking, data: BookingSync):
-    # Same rules as POST /reviews: completed bookings only, one review each
+def sync_review(db: Session, booking: Booking, data: BookingSync, role: str = SERVER):
+    # Same rules as POST /reviews: completed bookings only, one review each.
+    # The partner's app syncs the same order, rating included, but only the
+    # customer's own sync may record it - otherwise a partner could rate
+    # their own job. (Phone customers rate on the call; app/ivr records it.)
+    if role not in (CUSTOMER, STAFF, SERVER):
+        return
+
     if not data.rating or not 1 <= data.rating <= 5:
         return
 
@@ -386,17 +492,45 @@ def allowed_status(db: Session, booking: Booking, detail: BookingDetail, propose
     return proposed
 
 
+def sync_role(db: Session, caller: Optional[User], booking: Booking) -> str:
+    """Which side of the booking this sync comes from."""
+    if caller is None:
+        return SERVER
+
+    if booking.user_id == caller.id:
+        return CUSTOMER
+
+    partner = db.get(Partner, booking.partner_id)
+
+    if partner is not None and owns_partner(caller, partner):
+        return PARTNER
+
+    # Only staff with the bookings permission get past require_order_party
+    return STAFF
+
+
 def apply_sync(db: Session, data: BookingSync, caller: Optional[User] = None) -> Booking:
+    # Both phones sync the same order at once; the row lock makes the second
+    # wait for the first, so a rating or an extra part is never added twice
     detail = db.query(BookingDetail).filter(
         BookingDetail.firebase_order_id == data.firebase_order_id
-    ).first()
+    ).with_for_update().first()
+
+    is_new = detail is None
 
     if detail:
         booking = db.query(Booking).filter(
             Booking.id == detail.booking_id
-        ).first()
+        ).with_for_update().first()
     else:
-        booking, detail = create_booking_record(db, data)
+        booking, detail = create_booking_record(db, data, caller)
+
+    role = sync_role(db, caller, booking)
+
+    # The bill as the server last recorded it, before this sync
+    previous_total = booking.total_amount or 0.0
+    previous_tax = booking_tax(detail)
+    previous_extras = detail.extra_amount or 0.0
 
     # An app that uses server codes may say so after the first sync (the
     # partner's phone sometimes syncs first), but only before work starts
@@ -415,7 +549,8 @@ def apply_sync(db: Session, data: BookingSync, caller: Optional[User] = None) ->
     if scheduled_at:
         booking.booking_time = scheduled_at
 
-    # A paid bill is final; its total can't be changed afterwards
+    # A paid bill is final; its total can't be changed afterwards. The
+    # device's GST is still checked (rate fixed at booking, amounts add up).
     if data.total_amount is not None and detail.payment_status != "PAID":
         sync_gst(detail, data)
         booking.total_amount = data.total_amount
@@ -437,7 +572,27 @@ def apply_sync(db: Session, data: BookingSync, caller: Optional[User] = None) ->
     detail.repair_photo_url = (
         photo_link(data.repair_photo_url) or detail.repair_photo_url
     )
-    detail.extra_amount = sync_extra_charges(db, booking, data)
+    detail.extra_amount = sync_extra_charges(db, booking, data, role, detail)
+
+    # After the first sync the bill only moves when an extra part is
+    # approved: the booked amount (fixed when it was recorded) plus every
+    # approved part, with GST at the booking's rate on top. The server
+    # works that out itself, exactly as the app does, so a device can't
+    # lower or raise what the customer is charged.
+    if not is_new and previous_total > 0 and detail.payment_status != "PAID":
+        booked = max(previous_total - previous_tax - previous_extras, 0.0)
+        bill = gst_lines(booked + detail.extra_amount, detail.gst_percent or 0.0)
+
+        if data.total_amount is not None and abs(bill["total"] - data.total_amount) > 0.01:
+            logger.warning(
+                "Booking %s: device sent total %.2f, server bill is %.2f (%s sync); keeping the server's",
+                data.firebase_order_id, data.total_amount, bill["total"], role
+            )
+
+        booking.total_amount = bill["total"]
+        detail.cgst_amount = bill["cgst"]
+        detail.sgst_amount = bill["sgst"]
+
     detail.base_amount = (booking.total_amount or 0.0) - detail.extra_amount
 
     # Payment is recorded only by POST /payments/verify after Razorpay
@@ -453,7 +608,7 @@ def apply_sync(db: Session, data: BookingSync, caller: Optional[User] = None) ->
     if not lifecycle.is_server_mode(detail) or booking.status == "COMPLETED":
         detail.completed_at = parse_timestamp(data.completed_at) or detail.completed_at
 
-    sync_review(db, booking, data)
+    sync_review(db, booking, data, role)
 
     lifecycle.refresh(
         db, booking, detail, "SYNC",
@@ -625,6 +780,9 @@ def build_bills(db: Session, filters: list) -> list:
 
         bills.append({
             "booking_id": booking.id,
+            # Both people on the bill already know it; the complaint photo
+            # upload (POST /jobs/{order id}/evidence) needs it
+            "firebase_order_id": detail.firebase_order_id if detail else None,
             "service_title": service.title,
             "partner_id": partner.id,
             "partner_name": partner_user.name,
@@ -671,9 +829,33 @@ def require_order_party(db: Session, caller: User, data: BookingSync) -> None:
     Both the customer's and the partner's device push the same order as it
     moves along, so either may call this - but nobody else, or a stranger
     could rewrite the status, the bill or the rating on someone's job.
+
+    A booking the server already has is checked against the customer and
+    partner it was recorded with. The ids in the request only count for a
+    new booking: anyone can type their own id into a sync of someone
+    else's order.
     """
     if has_permission(caller, "bookings"):
         return
+
+    detail = db.query(BookingDetail).filter(
+        BookingDetail.firebase_order_id == data.firebase_order_id
+    ).first()
+    booking = db.get(Booking, detail.booking_id) if detail else None
+
+    if booking is not None:
+        if booking.user_id == caller.id:
+            return
+
+        partner = db.get(Partner, booking.partner_id)
+
+        if partner is not None and owns_partner(caller, partner):
+            return
+
+        raise HTTPException(
+            status_code=403,
+            detail="This booking isn't yours."
+        )
 
     customer = resolve_customer(db, data.customer_id)
 

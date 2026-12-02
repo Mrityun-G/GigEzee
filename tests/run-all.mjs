@@ -32,8 +32,16 @@ const steps = [
   ['8. GST and ID check tests', python, ['-W', 'ignore', 'tests/test_gst_and_id_check.py'], join(root, 'backend')],
   ['9. Working hours tests', python, ['-W', 'ignore', 'tests/test_working_hours.py'], join(root, 'backend')],
   ['10. Admin dashboard tests', python, ['-W', 'ignore', 'tests/test_admin_dashboard.py'], join(root, 'backend')],
-  ['11. Marketplace workflow tests', python, ['-W', 'ignore', 'tests/test_marketplace.py'], join(root, 'backend')]
+  ['11. Marketplace workflow tests', python, ['-W', 'ignore', 'tests/test_marketplace.py'], join(root, 'backend')],
+  ['12. Security regression tests', python, ['-W', 'ignore', 'tests/test_security_regressions.py'], join(root, 'backend')]
 ];
+
+// The server tests build their own throwaway database, but a few settings
+// lookups open app.database's engine, which backend/.env points at the
+// live Supabase. This address can't connect to anything (SQLite refuses
+// the Postgres connection options), so those lookups fall back to the
+// built-in defaults at once and the live database is never read.
+const NO_LIVE_DATABASE = `sqlite:///${join(tmpdir(), 'gigezee-tests-never-live.sqlite').replace(/\\/g, '/')}`;
 
 let failed = 0;
 
@@ -44,7 +52,14 @@ for (const [title, command, args, cwd] of steps) {
     cwd,
     stdio: 'inherit',
     shell: command === 'npx',
-    env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+    env: {
+      ...process.env,
+      PYTHONIOENCODING: 'utf-8',
+      DATABASE_URL: NO_LIVE_DATABASE,
+      // Firebase, Razorpay, Supabase Storage, SMS and email refuse to
+      // start (app/config.py), whatever keys backend/.env holds
+      GIGEZEE_NO_LIVE_SERVICES: '1'
+    }
   });
 
   if (result.status !== 0) {
