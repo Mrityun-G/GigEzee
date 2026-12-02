@@ -19,15 +19,17 @@ from sqlalchemy import and_, case, func, inspect, text
 from sqlalchemy.orm import Session, aliased
 
 import app.authz as authz
-from app import audit
+from app import admin_sessions, audit
 from app.admin_common import (
     by_day, day_keys, iso, money, number, page_of, paginate, paging, text_search,
 )
-from app.app_config import setting, text_setting
+from app.app_config import save_value, setting, text_setting
 from app.auth import current_firebase_claims, sign_in_provider, token_email
 from app.authz import (
-    OWNER, PERMISSIONS, ROLE_DESCRIPTIONS, ROLE_LABELS, ROLE_PERMISSIONS,
-    client_ip, has_permission, require_admin, require_permission,
+    ALWAYS, DEFAULT_ROLE_PERMISSIONS, OWNER, OWNER_ONLY, PERMISSIONS,
+    ROLE_DESCRIPTIONS, ROLE_LABELS, ROLE_PERMISSIONS, ROLE_PERMISSIONS_KEY,
+    client_ip, effective_permissions, has_permission, permission_overrides,
+    require_admin, require_permission,
 )
 from app.config import (
     ALLOWED_ORIGINS, ANTHROPIC_API_KEY, COMPLAINT_RESPONSE_HOURS,
@@ -51,7 +53,7 @@ from app.models.partner import Partner
 from app.models.payout import PartnerWithdrawal
 from app.models.review import Review
 from app.models.service import Service
-from app.models.staff import AdminAuditLog, StaffMember, UserSignIn
+from app.models.staff import AdminAuditLog, AdminSession, StaffMember, UserSignIn
 from app.models.user import User
 from app.presence import presence_cutoff
 from app.rate_limit import AUTH_LIMIT, READ_LIMIT, WRITE_LIMIT
@@ -80,7 +82,7 @@ def staff_profile(user: User, role: str) -> dict:
         "avatar": user.avatar,
         "role": role,
         "role_label": ROLE_LABELS[role],
-        "permissions": sorted(ROLE_PERMISSIONS[role]),
+        "permissions": sorted(effective_permissions(role)),
         "owner_from_environment": (user.email or "").strip().lower() in authz.ADMIN_EMAILS,
         "sign_in_provider": user.sign_in_provider,
         "sign_in_label": provider_label(user.sign_in_provider),
@@ -180,22 +182,142 @@ def start_session(
         user.email = email
 
     record_sign_in(db, user, claims, "admin", user_agent)
+    db.flush()
+
+    # Signing in again from the same browser replaces its old session
+    previous = admin_sessions.current(db, user, request.headers.get(admin_sessions.HEADER))
+
+    if previous is not None:
+        admin_sessions.revoke(previous, lowered, "replaced by a new sign-in")
+
+    session, token = admin_sessions.start(db, user, lowered, client_ip(request), user_agent)
 
     user.audit_ip = client_ip(request)
     audit.record(
         db, user, "session.start", "staff", lowered,
         f"Signed in to the admin dashboard ({provider_label(sign_in_provider(claims))})",
-        {"provider": sign_in_provider(claims)},
+        {"provider": sign_in_provider(claims), "session_id": session.id},
     )
     db.commit()
     db.refresh(user)
 
-    return staff_profile(user, role)
+    return {
+        **staff_profile(user, role),
+        "session_token": token,
+        "session_expires_at": iso(session.expires_at),
+        "session_idle_minutes": setting("admin_session_idle_minutes"),
+    }
 
 
 @router.get("/session")
 def current_session(admin: User = Depends(require_admin)):
-    return staff_profile(admin, authz.staff_role(admin))
+    return {
+        **staff_profile(admin, authz.staff_role(admin)),
+        "session_idle_minutes": setting("admin_session_idle_minutes"),
+    }
+
+
+@router.post("/session/end")
+def end_session(
+    request: Request,
+    claims: dict = Depends(current_firebase_claims),
+    db: Session = Depends(get_db),
+):
+    """Sign out: the session's token stops working at once."""
+    user = db.query(User).filter(User.firebase_uid == claims["sub"]).first()
+
+    if user is None:
+        return {"ended": False}
+
+    session = admin_sessions.current(db, user, request.headers.get(admin_sessions.HEADER))
+
+    if session is None or session.revoked_at is not None:
+        return {"ended": False}
+
+    admin_sessions.revoke(session, session.staff_email, "signed out")
+    user.audit_ip = client_ip(request)
+    audit.record(db, user, "session.end", "staff", session.staff_email, "Signed out of the admin dashboard",
+                 {"session_id": session.id})
+    db.commit()
+
+    return {"ended": True}
+
+
+def session_entry(row: AdminSession, current_id=None) -> dict:
+    return {
+        "id": row.id,
+        "staff_email": row.staff_email,
+        "created_at": iso(row.created_at),
+        "last_seen_at": iso(row.last_seen_at),
+        "expires_at": iso(row.expires_at),
+        "revoked_at": iso(row.revoked_at),
+        "revoked_by": row.revoked_by,
+        "revoke_reason": row.revoke_reason,
+        "ip_address": row.ip_address,
+        "user_agent": row.user_agent,
+        "live": admin_sessions.is_live(row),
+        "current": current_id is not None and row.id == current_id,
+    }
+
+
+@router.get("/sessions")
+def list_sessions(
+    live_only: bool = True,
+    staff: Optional[str] = None,
+    pages: tuple = Depends(paging),
+    admin: User = Depends(require_permission("staff")),
+    db: Session = Depends(get_db),
+):
+    page, page_size = pages
+    query = db.query(AdminSession)
+
+    if live_only:
+        query = query.filter(AdminSession.revoked_at.is_(None), AdminSession.expires_at > datetime.utcnow())
+
+    if staff:
+        query = query.filter(AdminSession.staff_email == staff.strip().lower())
+
+    rows, total = paginate(query.order_by(AdminSession.last_seen_at.desc()), page, page_size)
+    current_id = getattr(admin, "admin_session_id", None)
+
+    items = [session_entry(row, current_id) for row in rows]
+
+    if live_only:
+        items = [item for item in items if item["live"]]
+
+    return page_of(items, total, page, page_size)
+
+
+class RevokeInput(BaseModel):
+    reason: str = Field(min_length=3, max_length=200)
+
+
+@router.post("/sessions/{session_id}/revoke")
+def revoke_session(
+    session_id: str,
+    data: RevokeInput,
+    admin: User = Depends(require_permission("staff")),
+    db: Session = Depends(get_db),
+):
+    from app.admin_common import as_uuid
+
+    row = db.get(AdminSession, as_uuid(session_id)) if as_uuid(session_id) else None
+
+    if row is None:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    if row.revoked_at is not None:
+        raise HTTPException(status_code=409, detail="This session has already ended.")
+
+    admin_sessions.revoke(row, (admin.email or "").lower(), f"revoked: {data.reason.strip()}")
+    audit.record(
+        db, admin, "session.revoke", "staff", row.staff_email,
+        f"Ended a session of {row.staff_email}: {data.reason.strip()}",
+        {"session_id": row.id},
+    )
+    db.commit()
+
+    return session_entry(row)
 
 
 # =========================================================
@@ -823,17 +945,75 @@ def environment(admin: User = Depends(require_admin)):
 
 @router.get("/permissions")
 def permissions(admin: User = Depends(require_admin)):
+    overrides = permission_overrides()
+
     return {
         "roles": [
             {
                 "role": role,
                 "label": ROLE_LABELS[role],
                 "description": ROLE_DESCRIPTIONS[role],
-                "permissions": sorted(ROLE_PERMISSIONS[role]),
+                "permissions": sorted(effective_permissions(role)),
+                "default_permissions": sorted(DEFAULT_ROLE_PERMISSIONS[role]),
+                "customised": role != OWNER and isinstance(overrides.get(role), list),
+                "editable": role != OWNER,
             }
-            for role in ROLE_PERMISSIONS
+            for role in DEFAULT_ROLE_PERMISSIONS
         ],
         "permissions": [{"key": key, "label": label} for key, label in PERMISSIONS.items()],
+        "owner_only": sorted(OWNER_ONLY),
+        "always": sorted(ALWAYS),
+        "can_edit": has_permission(admin, "staff"),
+    }
+
+
+class RolePermissionsInput(BaseModel):
+    # None puts the role back to its built-in permissions
+    permissions: Optional[list[str]] = None
+
+
+@router.put("/permissions/{role}")
+def set_role_permissions(
+    role: str,
+    data: RolePermissionsInput,
+    admin: User = Depends(require_permission("staff")),
+    db: Session = Depends(get_db),
+):
+    """A Super Admin adjusts what a role may do. Super Admin itself is fixed."""
+    if role not in DEFAULT_ROLE_PERMISSIONS:
+        raise HTTPException(status_code=404, detail="Unknown role")
+
+    if role == OWNER:
+        raise HTTPException(status_code=409, detail="Super Admin always has every permission.")
+
+    before = sorted(effective_permissions(role))
+    overrides = dict(permission_overrides())
+
+    if data.permissions is None:
+        overrides.pop(role, None)
+    else:
+        unknown = set(data.permissions) - set(PERMISSIONS)
+
+        if unknown:
+            raise HTTPException(status_code=400, detail=f"Unknown permissions: {', '.join(sorted(unknown))}")
+
+        if set(data.permissions) & OWNER_ONLY:
+            raise HTTPException(status_code=400, detail="Only a Super Admin can manage staff.")
+
+        overrides[role] = sorted(set(data.permissions) | ALWAYS)
+
+    audit.record(
+        db, admin, "permissions.update", "role", role,
+        f"Changed what {ROLE_LABELS[role]} can do" if data.permissions is not None
+        else f"Reset {ROLE_LABELS[role]} to its built-in permissions",
+        {"before": before, "after": overrides.get(role, sorted(DEFAULT_ROLE_PERMISSIONS[role]))},
+    )
+    save_value(db, ROLE_PERMISSIONS_KEY, overrides, (admin.email or "").lower())
+
+    return {
+        "role": role,
+        "permissions": sorted(effective_permissions(role)),
+        "customised": role in overrides,
     }
 
 
@@ -903,7 +1083,7 @@ def list_staff(
 
 class StaffInput(BaseModel):
     email: EmailStr
-    role: Literal["OWNER", "ADMIN", "FINANCE", "SUPPORT", "VIEWER"]
+    role: Literal["OWNER", "ADMIN", "FINANCE", "OPERATIONS", "SUPPORT", "VIEWER"]
     name: Optional[str] = Field(default=None, max_length=100)
 
 
@@ -973,6 +1153,9 @@ def remove_staff(
         raise HTTPException(status_code=404, detail="That person isn't on the staff list.")
 
     row.active = False
+
+    # Their open sessions end now, not when they next time out
+    admin_sessions.revoke_all_for(db, email, (admin.email or "").lower(), "removed from staff")
 
     audit.record(
         db, admin, "staff.remove", "staff", email,

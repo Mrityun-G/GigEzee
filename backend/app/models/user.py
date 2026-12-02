@@ -50,6 +50,22 @@ class User(Base):
 
     last_sign_in_at = Column(DateTime, nullable=True)
 
+    # ACTIVE or SUSPENDED. A suspended account can sign in and read its
+    # own data but can't change anything (see app/authz.py).
+    account_status = Column(
+        String,
+        nullable=False,
+        default="ACTIVE",
+        server_default="ACTIVE"
+    )
+
+    suspended_at = Column(DateTime, nullable=True)
+
+    suspension_reason = Column(String, nullable=True)
+
+    # Email of the staff member who suspended the account
+    suspended_by = Column(String, nullable=True)
+
     created_at = Column(DateTime, default=datetime.utcnow)
 
     updated_at = Column(

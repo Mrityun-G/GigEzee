@@ -8,13 +8,15 @@ import {
   Notice, PageHeader, Pagination, PermissionNote, SearchInput, Select, Tabs, useDialog, useToast
 } from '../ui';
 import { dateTime, providerLabel, timeAgo } from '../format';
+import { RolePermissions, SessionsPanel } from './portalPanels';
 
 const ROLE_CHOICES = [
   { value: 'ADMIN', label: 'Admin: everything except managing staff' },
-  { value: 'FINANCE', label: 'Finance: money, withdrawals and reports' },
-  { value: 'SUPPORT', label: 'Support: complaints, emergencies, chats, notifications' },
+  { value: 'FINANCE', label: 'Finance Admin: payments, refunds, payouts, ledger, reports' },
+  { value: 'OPERATIONS', label: 'Operations Admin: partners, verification, bookings, evidence, customers' },
+  { value: 'SUPPORT', label: 'Support Admin: complaints, evidence review, emergencies, chats' },
   { value: 'VIEWER', label: 'Viewer: read-only' },
-  { value: 'OWNER', label: 'Owner: everything, including staff' }
+  { value: 'OWNER', label: 'Super Admin: everything, including staff and sessions' }
 ];
 
 const AddStaff = ({ onClose, onSaved }) => {
@@ -313,7 +315,7 @@ export default function StaffAccess({ section }) {
       <PageHeader
         number={section.number}
         title={section.title}
-        description="Who can open this dashboard, what each role may do, and a record of everything staff changed or opened."
+        description="Who can open the admin portal, what each role may do, who is signed in now, and a record of everything staff changed or opened."
       />
       <Tabs
         value={tab}
@@ -321,11 +323,13 @@ export default function StaffAccess({ section }) {
         tabs={[
           { value: 'staff', label: 'Staff' },
           { value: 'roles', label: 'Roles & permissions' },
+          { value: 'sessions', label: 'Sessions' },
           { value: 'audit', label: 'Audit trail' }
         ]}
       />
       {tab === 'staff' && <StaffList />}
-      {tab === 'roles' && <RoleMatrix />}
+      {tab === 'roles' && <RolePermissions />}
+      {tab === 'sessions' && <SessionsPanel />}
       {tab === 'audit' && <AuditTrail />}
     </>
   );

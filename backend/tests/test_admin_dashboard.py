@@ -38,6 +38,9 @@ import app.models.escalation, app.models.photo, app.models.partner_document  # n
 import app.models.notification, app.models.emergency, app.models.diagnosis  # noqa
 import app.models.client_error, app.models.staff  # noqa
 import app.app_config as app_config
+import app.admin_sessions
+# Written before admin portal sessions; tests/test_marketplace.py covers them
+app.admin_sessions.REQUIRED = False
 import app.authz as authz
 import app.firebase_rtdb as firebase_rtdb
 from app.models.booking import Booking
@@ -690,11 +693,13 @@ check("open emergencies on the map", len(loc["emergencies"]) == 1, loc["emergenc
 # ---------- Notifications ----------
 r = client.get("/admin/notifications")
 notes = r.json()
+# Four seeded, plus the "Payout sent" the partner got when finance marked
+# their withdrawal paid above
 check("notifications with read history",
-      notes["summary"]["total"] == 4 and notes["summary"]["unread"] == 2 and notes["summary"]["read_rate"] == 50.0,
+      notes["summary"]["total"] == 5 and notes["summary"]["unread"] == 3 and notes["summary"]["read_rate"] == 40.0,
       notes["summary"])
 r = client.get("/admin/notifications?unread=true&target=partner")
-check("filter: unread partner notifications", notes and r.json()["total"] == 1, r.json()["total"])
+check("filter: unread partner notifications", notes and r.json()["total"] == 2, r.json()["total"])
 r = client.post("/admin/notifications", json={"audience": "user", "user_id": str(MEENA), "title": "Hello from GigEzee"})
 check("a viewer can't send notifications (403)", r.status_code == 403, r.status_code)
 as_user("support-uid")
@@ -851,7 +856,7 @@ r = client.post("/admin/staff", json={"email": "new@gigezee.in", "role": "ADMIN"
 check("a viewer can't add staff (403)", r.status_code == 403, r.status_code)
 r = client.get("/admin/permissions")
 check("the role matrix", r.status_code == 200 and {role["role"] for role in r.json()["roles"]} ==
-      {"OWNER", "ADMIN", "FINANCE", "SUPPORT", "VIEWER"}, r.text[:200])
+      {"OWNER", "ADMIN", "FINANCE", "OPERATIONS", "SUPPORT", "VIEWER"}, r.text[:200])
 
 as_user("owner-uid")
 r = client.post("/admin/staff", json={"email": "New@GigEzee.in", "role": "VIEWER", "name": "Nia"})

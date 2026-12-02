@@ -82,7 +82,7 @@ export const StatTile = ({ label, value, sub, icon: Icon, onClick, tone, loading
     >
       <div className="flex items-center gap-2 text-slate-500">
         {Icon && <Icon size={15} aria-hidden="true" />}
-        <p className="text-xs font-semibold truncate">{label}</p>
+        <p className="text-xs font-semibold leading-tight line-clamp-2">{label}</p>
       </div>
       <p className={cx(
         'text-[26px] font-extrabold tracking-tight mt-1 leading-tight truncate',

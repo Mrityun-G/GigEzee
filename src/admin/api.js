@@ -2,6 +2,47 @@ import { DEMO, adminAuth } from './firebase';
 
 export const BACKEND_URL = (import.meta.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 
+// ---------------------------------------------------------------------------
+// The portal session. The backend issues it at sign-in (POST /admin/session)
+// and wants it on every admin request as well as the Firebase token. It lives
+// in sessionStorage: it dies with the tab, and other sites can't read it.
+// ---------------------------------------------------------------------------
+
+const SESSION_KEY = 'gigezee-admin-session';
+
+export const portalSession = {
+  get: () => {
+    try {
+      return window.sessionStorage.getItem(SESSION_KEY);
+    } catch {
+      return null;
+    }
+  },
+  set: (token) => {
+    try {
+      if (token) window.sessionStorage.setItem(SESSION_KEY, token);
+    } catch {
+      // Private mode without storage: the session lasts until reload
+    }
+  },
+  clear: () => {
+    try {
+      window.sessionStorage.removeItem(SESSION_KEY);
+    } catch {
+      // Nothing stored
+    }
+  }
+};
+
+const SESSION_ENDED = new Set(['admin_session_required', 'admin_session_expired']);
+
+// Set by the sign-in screen: what to do when the backend says the session is over
+let sessionLost = null;
+
+export const onSessionLost = (handler) => {
+  sessionLost = handler;
+};
+
 // Render's free plan can take a minute to wake up; give it the same room
 // as the apps do (lib/authorizedFetch.js)
 const TIMEOUT_MS = 90000;
@@ -46,7 +87,7 @@ const buildUrl = (path, params) => {
  * or the Response itself with { raw: true } (for downloads). Throws
  * ApiError with the backend's message.
  */
-export const adminFetch = async (path, { method = 'GET', body, params, signal, raw = false } = {}) => {
+export const adminFetch = async (path, { method = 'GET', body, params, signal, raw = false, quiet = false, form } = {}) => {
   const user = adminAuth?.currentUser;
 
   if (!user && !DEMO) {
@@ -70,9 +111,11 @@ export const adminFetch = async (path, { method = 'GET', body, params, signal, r
       signal: controller.signal,
       headers: {
         Authorization: `Bearer ${token}`,
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {})
+        ...(portalSession.get() ? { 'X-Admin-Session': portalSession.get() } : {}),
+        // A FormData body sets its own multipart boundary
+        ...(body !== undefined && !form ? { 'Content-Type': 'application/json' } : {})
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined
+      body: form || (body !== undefined ? JSON.stringify(body) : undefined)
     });
   } catch (failure) {
     if (signal?.aborted) throw failure;
@@ -94,7 +137,16 @@ export const adminFetch = async (path, { method = 'GET', body, params, signal, r
 
   if (!response.ok) {
     const code = data?.detail && typeof data.detail === 'object' ? data.detail.code : undefined;
-    throw new ApiError(messageFrom(data, response.status), response.status, code);
+    const error = new ApiError(messageFrom(data, response.status), response.status, code);
+
+    // The session ended (signed out elsewhere, idle, revoked): back to sign-in
+    if (response.status === 401 && SESSION_ENDED.has(code)) {
+      portalSession.clear();
+
+      if (!quiet) sessionLost?.(error.message);
+    }
+
+    throw error;
   }
 
   return data;
@@ -144,6 +196,26 @@ export const openProtectedFile = async (path) => {
     }
 
     setTimeout(() => URL.revokeObjectURL(url), 120000);
+  } catch (error) {
+    tab?.close();
+    throw error;
+  }
+};
+
+/** Opens a short-lived signed link (evidence) in a new tab, inside the click. */
+export const openSignedLink = async (path) => {
+  const tab = window.open('', '_blank');
+
+  try {
+    const { url } = await adminFetch(path);
+    const target = /^https?:\/\//.test(url) ? url : `${BACKEND_URL}${url}`;
+
+    if (tab) {
+      tab.opener = null;
+      tab.location.href = target;
+    } else {
+      window.open(target, '_blank', 'noopener');
+    }
   } catch (error) {
     tab?.close();
     throw error;

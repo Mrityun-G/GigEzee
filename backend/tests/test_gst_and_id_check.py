@@ -37,6 +37,9 @@ import app.models.review, app.models.payout, app.models.escalation  # noqa
 import app.models.photo, app.models.partner_document  # noqa
 import app.models.notification, app.models.emergency  # noqa
 import app.app_config as app_config
+import app.admin_sessions
+# Written before admin portal sessions; tests/test_marketplace.py covers them
+app.admin_sessions.REQUIRED = False
 import app.authz as authz
 from app.models.user import User
 from app.models.partner import Partner

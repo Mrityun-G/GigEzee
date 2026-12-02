@@ -59,6 +59,12 @@ class Partner(Base):
 
     id_rejection_reason = Column(String, nullable=True)
 
+    # Set when a staff member opens the documents for review, so the
+    # queue shows "Under review" and by whom
+    review_started_at = Column(DateTime, nullable=True)
+
+    review_started_by = Column(String, nullable=True)
+
     # NOT_SUBMITTED -> UNDER_REVIEW -> VERIFIED / REJECTED
     # Set to VERIFIED or REJECTED by an admin (e.g. in the Supabase table editor)
     police_verification_status = Column(

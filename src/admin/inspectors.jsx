@@ -6,6 +6,7 @@ import {
 import { adminFetch, mediaUrl, openProtectedFile } from './api';
 import { useResource } from './hooks';
 import { useInspect, useStaff } from './context';
+import { AccountControls, BookingControls } from './marketplace';
 import {
   Avatar, Badge, Button, Card, CopyButton, DataTable, EmptyState, ErrorState, JsonView, KeyValue,
   LinkButton, LoadingBlock, Mono, Notice, PermissionNote, Refreshing, StatTile, StatusBadge, SubHeading,
@@ -129,6 +130,8 @@ const UserInspector = ({ id }) => {
                 </Button>
               )}
             </Head>
+
+            <AccountControls user={user} isStaff={Boolean(data.staff_role)} onChanged={resource.reload} />
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
               <StatTile label="Bookings" value={count(totals.bookings)} />
@@ -752,6 +755,8 @@ const BookingInspector = ({ id }) => {
                 )}
               </p>
             </Head>
+
+            <BookingControls bookingId={booking.id} onChanged={resource.reload} />
 
             <div className="grid sm:grid-cols-2 gap-3 mb-4">
               <PersonCard title="Customer" person={data.customer} onOpen={() => inspect('user', data.customer.id)} />

@@ -107,3 +107,40 @@ class UserSignIn(Base):
     user_agent = Column(String, nullable=True)
 
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+
+class AdminSession(Base):
+    """
+    A signed-in session on the admin portal. The portal holds a random
+    token; only its SHA-256 is stored. Every admin request needs a live
+    session as well as a valid Firebase token, so signing out (or a Super
+    Admin revoking the session) ends access at once instead of when the
+    Firebase token runs out. See app/admin_sessions.py.
+    """
+    __tablename__ = "admin_sessions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+    token_hash = Column(String(64), nullable=False, unique=True)
+
+    staff_email = Column(String, nullable=False, index=True)
+
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
+
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    last_seen_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+    # The session ends here however active it is
+    expires_at = Column(DateTime, nullable=False)
+
+    revoked_at = Column(DateTime, nullable=True)
+
+    revoked_by = Column(String, nullable=True)
+
+    # "signed out", "idle", "revoked by ...", "replaced"
+    revoke_reason = Column(String, nullable=True)
+
+    ip_address = Column(String, nullable=True)
+
+    user_agent = Column(String, nullable=True)

@@ -1,9 +1,13 @@
 import hashlib
 import hmac
+import json
+import logging
+import os
 from datetime import datetime
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.auth import current_firebase_uid
@@ -24,6 +28,13 @@ from app.razorpay_client import razorpay_request, to_paise
 from app.routers.payouts import CASH_COLLECTED
 from app.app_config import setting
 from app.tax import booking_tax
+from app import lifecycle, payments_core
+from app.models.finance import (
+    CAPTURED, FAILED, REFUND_FAILED, REFUND_PROCESSED, PaymentTransaction,
+    PaymentWebhookEvent, Refund,
+)
+
+logger = logging.getLogger(__name__)
 
 
 # =========================================================
@@ -148,6 +159,17 @@ def create_payment_order(
             detail="Payment opens once the partner's work is verified as complete."
         )
 
+    # A server-mode booking is complete only when the backend checked the
+    # customer's completion code, whatever a device reported
+    if lifecycle.is_server_mode(detail):
+        report = lifecycle.report_for(db, booking.id, create=False)
+
+        if report is None or report.completion_verified_at is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Payment opens once the completion code is verified."
+            )
+
     # Every extra part must be approved or declined before the bill is final
     has_pending_extras = db.query(BookingExtraCharge).filter(
         BookingExtraCharge.booking_id == booking.id,
@@ -187,6 +209,10 @@ def create_payment_order(
     })
 
     detail.razorpay_order_id = order["id"]
+    payments_core.open_transaction(
+        db, booking, detail, order["id"],
+        calculate_split(total, approved_extras_total(db, booking.id), booking_tax(detail))
+    )
     db.commit()
 
     return {
@@ -262,24 +288,23 @@ def verify_payment(
             detail=f"Payment is {payment.get('status')}, not completed."
         )
 
-    # 3. Record it, with how the money is split
+    # 3. Record it, with how the money is split. The same function records
+    #    a payment the webhook reports, so whichever arrives second finds
+    #    it done. The partner's share joins their balance; they withdraw
+    #    it when they choose (see payouts.py).
     extras = approved_extras_total(db, booking.id)
     split = calculate_split(
         booking.total_amount or 0.0, extras, booking_tax(detail)
     )
 
-    detail.payment_status = "PAID"
-    detail.amount_paid = payment["amount"] / 100
-    detail.razorpay_payment_id = data.razorpay_payment_id
-    detail.paid_at = datetime.utcnow()
-    detail.trust_fee = split["trust_fee"]
-    detail.commission_amount = split["commission"]
-    detail.partner_payout = split["partner_payout"]
-
-    booking.status = "COMPLETED"
-
-    # The partner's share joins their balance; they withdraw it when
-    # they choose (sent through Razorpay Route, see payouts.py)
+    detail = (
+        db.query(BookingDetail)
+        .filter(BookingDetail.booking_id == booking.id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+    payments_core.record_captured(db, booking, detail, payment, split, "VERIFY")
     db.commit()
 
     return payment_result(detail, split)
@@ -397,6 +422,7 @@ def record_cash_payment(
     if not db.get(BookingPayout, booking.id):
         db.add(BookingPayout(booking_id=booking.id, status=CASH_COLLECTED))
 
+    payments_core.record_cash(db, booking, detail, split)
     db.commit()
 
     return payment_result(detail, split)
@@ -413,3 +439,278 @@ def payment_result(detail: BookingDetail, split: dict = None) -> dict:
         "partner_payout": detail.partner_payout,
         **({"split": split} if split else {})
     }
+
+
+# =========================================================
+# FAILED PAYMENTS
+# Razorpay's checkout tells the app when a payment fails. The app reports
+# it here; the backend asks Razorpay before recording anything, so the
+# app can't mark a payment failed (or paid) on its own say-so.
+# =========================================================
+
+class FailedPaymentRequest(BaseModel):
+    firebase_order_id: str
+    razorpay_order_id: str
+    razorpay_payment_id: Optional[str] = Field(default=None, max_length=60)
+
+
+@router.post("/failed")
+def report_failed_payment(
+    data: FailedPaymentRequest,
+    db: Session = Depends(get_db),
+    caller: User = Depends(require_user)
+):
+    booking, detail = get_booking_for_order(db, data.firebase_order_id)
+    require_paying_customer(caller, booking)
+
+    txn = payments_core.transaction_for_order(db, data.razorpay_order_id)
+
+    if txn is None or txn.booking_id != booking.id:
+        raise HTTPException(status_code=404, detail="Payment attempt not found")
+
+    if not data.razorpay_payment_id:
+        return {"recorded": False, "status": txn.status}
+
+    payment = razorpay_request("GET", f"/payments/{data.razorpay_payment_id}")
+
+    if payment.get("order_id") != data.razorpay_order_id:
+        raise HTTPException(status_code=400, detail="This payment doesn't belong to this booking.")
+
+    if payment.get("status") != "failed":
+        return {"recorded": False, "status": txn.status}
+
+    recorded = payments_core.record_failed(db, txn, payment, "APP_REPORT")
+    db.commit()
+
+    return {"recorded": recorded, "status": txn.status}
+
+
+# =========================================================
+# RAZORPAY WEBHOOK
+# Razorpay calls this for payments, refunds, transfers and payouts. The
+# signature (HMAC-SHA256 of the raw body with RAZORPAY_WEBHOOK_SECRET) is
+# checked before anything is read. Each event id is stored once, so a
+# replayed or repeated delivery does nothing.
+#
+# Dashboard: Settings > Webhooks > Add: https://<api>/payments/webhook,
+# events payment.captured, payment.failed, refund.processed,
+# refund.failed, transfer.processed, transfer.failed, payout.processed,
+# payout.reversed, payout.failed.
+# =========================================================
+
+def webhook_secret() -> str:
+    return (os.getenv("RAZORPAY_WEBHOOK_SECRET") or "").strip()
+
+
+def _entity(payload: dict, name: str) -> dict:
+    return ((payload.get("payload") or {}).get(name) or {}).get("entity") or {}
+
+
+def _summary(event: str, payload: dict) -> dict:
+    """Only the fields used, never card, contact or VPA details."""
+    for name in ("payment", "refund", "payout", "transfer"):
+        entity = _entity(payload, name)
+
+        if entity:
+            return {
+                "event": event,
+                "entity": name,
+                "id": entity.get("id"),
+                "status": entity.get("status"),
+                "amount": entity.get("amount"),
+                "currency": entity.get("currency"),
+                "order_id": entity.get("order_id"),
+                "payment_id": entity.get("payment_id"),
+                "method": entity.get("method"),
+                "error_code": entity.get("error_code"),
+                "error_description": entity.get("error_description"),
+            }
+
+    return {"event": event}
+
+
+def handle_payment_captured(db: Session, payment: dict) -> str:
+    order_id = payment.get("order_id")
+    txn = payments_core.transaction_for_order(db, order_id)
+    detail = (
+        db.query(BookingDetail).filter(BookingDetail.booking_id == txn.booking_id).first()
+        if txn else
+        db.query(BookingDetail).filter(BookingDetail.razorpay_order_id == order_id).first()
+    )
+
+    if detail is None:
+        return "ignored: order not from GigEzee"
+
+    booking = db.get(Booking, detail.booking_id)
+    detail = (
+        db.query(BookingDetail)
+        .filter(BookingDetail.booking_id == booking.id)
+        .with_for_update()
+        .populate_existing()
+        .first()
+    )
+
+    if payment.get("currency") != "INR" or payment.get("amount") != to_paise(booking.total_amount):
+        if detail.payment_status != "PAID":
+            return "held: amount doesn't match the bill"
+
+    split = calculate_split(
+        booking.total_amount or 0.0,
+        approved_extras_total(db, booking.id),
+        booking_tax(detail)
+    )
+    txn, applied = payments_core.record_captured(db, booking, detail, payment, split, "WEBHOOK")
+
+    if applied:
+        return "recorded"
+
+    return "duplicate payment flagged" if txn.failure_reason == payments_core.DUPLICATE_NOTE else "already recorded"
+
+
+def handle_payment_failed(db: Session, payment: dict) -> str:
+    txn = payments_core.transaction_for_order(db, payment.get("order_id"))
+
+    if txn is None:
+        return "ignored: order not from GigEzee"
+
+    return "recorded" if payments_core.record_failed(db, txn, payment, "WEBHOOK") else "ignored: already captured"
+
+
+def handle_refund(db: Session, refund_entity: dict, processed: bool) -> str:
+    from app.routers.admin_finance import finish_refund
+
+    refund = (
+        db.query(Refund).filter(Refund.razorpay_refund_id == refund_entity.get("id")).first()
+        or db.query(Refund).filter(Refund.refund_ref == (refund_entity.get("receipt") or "-")).first()
+    )
+
+    if refund is None:
+        return "ignored: refund not raised in GigEzee"
+
+    refund.razorpay_refund_id = refund.razorpay_refund_id or refund_entity.get("id")
+
+    if refund.status in (REFUND_PROCESSED, REFUND_FAILED):
+        return "already recorded"
+
+    finish_refund(db, refund, processed, (refund_entity.get("error_description") or "Razorpay couldn't refund it"))
+    return "recorded"
+
+
+def handle_payout(db: Session, payout_entity: dict) -> str:
+    from app.models.payout import PartnerWithdrawal
+    from app.routers.payouts import apply_payout
+
+    withdrawal = db.query(PartnerWithdrawal).filter(
+        PartnerWithdrawal.razorpay_payout_id == payout_entity.get("id")
+    ).first()
+
+    if withdrawal is None:
+        return "ignored: payout not from GigEzee"
+
+    apply_payout(db, withdrawal, payout_entity)
+    return f"withdrawal {withdrawal.status.lower()}"
+
+
+def handle_transfer(db: Session, transfer_entity: dict) -> str:
+    from app.routers.payouts import apply_transfer
+
+    payout = db.query(BookingPayout).filter(
+        BookingPayout.razorpay_transfer_id == transfer_entity.get("id")
+    ).first()
+
+    if payout is None:
+        return "ignored: transfer not from GigEzee"
+
+    apply_transfer(payout, transfer_entity)
+    return f"transfer {payout.status.lower()}"
+
+
+@router.post("/webhook")
+async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
+    body = await request.body()
+    signature = request.headers.get("X-Razorpay-Signature", "")
+    event_id = (request.headers.get("X-Razorpay-Event-Id") or "").strip()[:100] or (
+        "body:" + hashlib.sha256(body).hexdigest()
+    )
+
+    secret = webhook_secret()
+
+    if not secret:
+        logger.error("Razorpay webhook received but RAZORPAY_WEBHOOK_SECRET isn't set")
+        raise HTTPException(status_code=503, detail="Webhooks aren't set up on the server.")
+
+    expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    valid = hmac.compare_digest(expected, signature)
+
+    try:
+        payload = json.loads(body or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Body isn't JSON")
+
+    event = str(payload.get("event") or "")[:60]
+    existing = db.query(PaymentWebhookEvent).filter(PaymentWebhookEvent.event_id == event_id).first()
+
+    if not valid:
+        # Kept (without the body) so staff can see someone is sending fakes
+        if existing is None:
+            db.add(PaymentWebhookEvent(
+                event_id=f"invalid:{hashlib.sha256(body).hexdigest()}",
+                event_type=event, signature_valid=False, processed=True,
+                outcome="rejected: bad signature",
+            ))
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+        raise HTTPException(status_code=400, detail="Invalid signature")
+
+    if existing is not None and existing.processed:
+        return {"status": "duplicate"}
+
+    summary = _summary(event, payload)
+    row = existing or PaymentWebhookEvent(event_id=event_id)
+    row.event_type = event
+    row.signature_valid = True
+    row.entity_id = summary.get("id")
+    row.payload = summary
+
+    if existing is None:
+        db.add(row)
+
+    try:
+        if event == "payment.captured":
+            outcome = handle_payment_captured(db, _entity(payload, "payment"))
+        elif event == "payment.failed":
+            outcome = handle_payment_failed(db, _entity(payload, "payment"))
+        elif event in ("refund.processed", "refund.failed"):
+            outcome = handle_refund(db, _entity(payload, "refund"), event == "refund.processed")
+        elif event.startswith("payout."):
+            outcome = handle_payout(db, _entity(payload, "payout"))
+        elif event.startswith("transfer."):
+            outcome = handle_transfer(db, _entity(payload, "transfer"))
+        else:
+            outcome = "ignored: event not used"
+
+        row.processed = True
+        row.outcome = outcome[:200]
+        row.processed_at = datetime.utcnow()
+        db.commit()
+    except HTTPException:
+        raise
+    except Exception as error:
+        db.rollback()
+        logger.exception("Webhook %s failed", event)
+        failed = db.query(PaymentWebhookEvent).filter(PaymentWebhookEvent.event_id == event_id).first()
+
+        if failed is None:
+            failed = PaymentWebhookEvent(event_id=event_id, event_type=event, signature_valid=True,
+                                         entity_id=summary.get("id"), payload=summary)
+            db.add(failed)
+
+        failed.processed = False
+        failed.error = str(error)[:500]
+        db.commit()
+        # Razorpay retries a failed delivery
+        raise HTTPException(status_code=500, detail="Couldn't process the event")
+
+    return {"status": "ok", "outcome": row.outcome}

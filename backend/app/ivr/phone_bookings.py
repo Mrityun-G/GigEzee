@@ -23,6 +23,7 @@ from app.models.partner_service import PartnerService
 from app.models.service import Service
 from app.models.user import User
 from app.routers.booking_sync import BookingSync, apply_sync
+from app import disputes
 from app.tax import gst_in_force, gst_lines
 
 
@@ -411,6 +412,10 @@ def create_phone_booking(
     detail = db.get(BookingDetail, booking.id)
     detail.source = PHONE_SOURCE
     detail.payment_method = CASH
+    # The arrival code was read out on the call and the customer has no
+    # app to show a new one, so phone bookings keep the fixed code even
+    # when the require_server_otp setting is on
+    detail.verification_mode = None
     db.commit()
 
     return order
@@ -574,15 +579,20 @@ def file_complaint(db: Session, booking_id, customer: User, reason: str) -> bool
 
     now = datetime.utcnow()
 
-    db.add(Complaint(
+    complaint = Complaint(
         booking_id=booking.id,
         partner_id=booking.partner_id,
         customer_id=customer.id,
         reason=reason,
+        category=disputes.category_for_reason(reason),
         description="Reported by phone",
         created_at=now,
         respond_by=now + timedelta(hours=COMPLAINT_RESPONSE_HOURS)
-    ))
+    )
+    db.add(complaint)
+    db.flush()
+    disputes.log(db, "CUSTOMER", complaint.id, booking.id, "CUSTOMER", "CREATED",
+                 to_status="OPEN", note="Reported by phone", actor_user_id=customer.id)
     db.commit()
 
     return True

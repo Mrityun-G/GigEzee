@@ -8,6 +8,7 @@ import {
   Tabs, Textarea, useToast
 } from '../ui';
 import { rupees } from '../format';
+import { PlatformSettings } from './portalPanels';
 
 const FEES = [
   { key: 'trust_fee', label: 'Trust fee (₹ per booking)', step: '1', hint: 'Paid by the customer to GigEzee on every booking.' },
@@ -211,7 +212,7 @@ const Environment = ({ env }) => (
 );
 
 export default function SystemSettings({ section }) {
-  const [tab, setTab] = useState('fees');
+  const [tab, setTab] = useState('platform');
   const env = useResource('/admin/environment');
   const content = useResource('/content');
 
@@ -220,17 +221,20 @@ export default function SystemSettings({ section }) {
       <PageHeader
         number={section.number}
         title={section.title}
-        description="Fees, GST and the text the apps show, which staff can change here; and how the server is configured, which only changes on the server."
+        description="Commission, fees and GST; job verification codes, evidence, refunds, payouts, sessions and notifications; the text the apps show; and how the server is configured. Every change is recorded with who made it."
       />
       <Tabs
         value={tab}
         onChange={setTab}
         tabs={[
-          { value: 'fees', label: 'Fees & GST' },
+          { value: 'platform', label: 'Platform rules' },
+          { value: 'fees', label: 'Commission, fees & GST' },
           { value: 'content', label: 'App content' },
           { value: 'server', label: 'Server configuration' }
         ]}
       />
+
+      {tab === 'platform' && <PlatformSettings />}
 
       {tab === 'fees' && (
         <Loaded resource={env}>{(data) => <Fees pricing={data.pricing} onSaved={env.reload} />}</Loaded>

@@ -5,19 +5,20 @@ import {
 } from 'firebase/auth';
 import { LogOut, Mail, Menu, ShieldAlert, X } from 'lucide-react';
 import { DEMO, adminAuth, isFirebaseConfigured } from './firebase';
-import { adminFetch } from './api';
+import { adminFetch, onSessionLost, portalSession } from './api';
 import {
   Avatar, Badge, Button, DialogProvider, Drawer, ErrorState, Field, Input, LoadingBlock,
   Notice, SearchInput, ToastProvider, cx, useToast
 } from './ui';
 import { InspectContext, NavigateContext, RouteContext, StaffContext } from './context';
-import { SECTIONS, sectionById } from './sections';
+import { GROUPS, SECTIONS, sectionById } from './sections';
 import { Inspector, inspectorTitle } from './inspectors';
 import { useDebounced } from './hooks';
 import { bookingStatus, rupees } from './format';
 
 // Signed-in staff are signed out after this long without touching the page:
-// the dashboard shows everyone's personal data
+// the dashboard shows everyone's personal data. The server's own idle limit
+// (admin_session_idle_minutes) replaces this once the session starts.
 const IDLE_MINUTES = 30;
 
 const FIREBASE_ERRORS = {
@@ -42,7 +43,7 @@ const friendlyFirebaseError = (error) => FIREBASE_ERRORS[error?.code] || error?.
 const parseHash = () => {
   const raw = window.location.hash.replace(/^#\/?/, '');
   const [path, search = ''] = raw.split('?');
-  const section = SECTIONS.some((item) => item.id === path) ? path : 'overview';
+  const section = SECTIONS.some((item) => item.id === path) ? path : 'dashboard';
   return { section, query: Object.fromEntries(new URLSearchParams(search)) };
 };
 
@@ -56,8 +57,8 @@ const Frame = ({ children }) => (
       <div className="flex items-center gap-3 mb-6">
         <img src="/logo.svg" alt="" width="40" height="40" className="w-10 h-10 rounded-[12px]" />
         <div>
-          <p className="text-lg font-extrabold text-[#0b1c30] leading-tight">GigEzee Admin</p>
-          <p className="text-xs text-slate-500">For GigEzee staff only</p>
+          <p className="text-lg font-extrabold text-[#0b1c30] leading-tight">GigEzee Admin Portal</p>
+          <p className="text-xs text-slate-500">Authorised GigEzee staff only. Every action is recorded.</p>
         </div>
       </div>
       {children}
@@ -330,13 +331,13 @@ const GlobalSearch = ({ inspect }) => {
 // The dashboard
 // ---------------------------------------------------------------------------
 
-const Sidebar = ({ current, onNavigate, onClose }) => (
+const Sidebar = ({ current, onNavigate, onClose, can }) => (
   <nav aria-label="Sections" className="flex flex-col h-full">
     <div className="flex items-center gap-2.5 px-4 h-16 shrink-0">
       <img src="/logo.svg" alt="" width="32" height="32" className="w-8 h-8 rounded-[10px]" />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-extrabold text-white leading-tight">GigEzee</p>
-        <p className="text-[11px] text-white/60 leading-tight">Admin dashboard</p>
+        <p className="text-[11px] text-[#f5c542] leading-tight font-semibold">Admin Portal</p>
       </div>
       {onClose && (
         <button type="button" aria-label="Close menu" onClick={onClose} className="text-white/70 hover:text-white p-1 rounded-[10px]">
@@ -344,30 +345,46 @@ const Sidebar = ({ current, onNavigate, onClose }) => (
         </button>
       )}
     </div>
-    <ul className="flex-1 overflow-y-auto admin-scroll px-2 pb-4 space-y-0.5">
-      {SECTIONS.map((item) => {
-        const Icon = item.icon;
-        const active = item.id === current;
+    <div className="flex-1 overflow-y-auto admin-scroll px-2 pb-4">
+      {GROUPS.map((group) => {
+        // A section a role can't use at all isn't offered; the server checks anyway
+        const items = SECTIONS.filter((item) => item.group === group.id && (!item.permission || can(item.permission)));
+
+        if (!items.length) return null;
 
         return (
-          <li key={item.id}>
-            <a
-              href={`#/${item.id}`}
-              onClick={() => onNavigate?.()}
-              aria-current={active ? 'page' : undefined}
-              className={cx(
-                'group flex items-center gap-2.5 rounded-[12px] px-2.5 py-2 text-[13px] font-semibold transition',
-                active ? 'bg-white/10 text-white' : 'text-white/70 hover:bg-white/5 hover:text-white'
-              )}
-            >
-              <span className={cx('text-[10px] font-bold w-5 tabular', active ? 'text-[#ff8a3d]' : 'text-white/40')}>{item.number}</span>
-              <Icon size={16} aria-hidden="true" className={active ? 'text-[#ff8a3d]' : 'text-white/60 group-hover:text-white'} />
-              <span className="truncate">{item.title}</span>
-            </a>
-          </li>
+          <div key={group.id} className="mb-2">
+            {group.title && (
+              <p className="px-2.5 pt-3 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-white/40">{group.title}</p>
+            )}
+            <ul className="space-y-0.5">
+              {items.map((item) => {
+                const Icon = item.icon;
+                const active = item.id === current;
+
+                return (
+                  <li key={item.id}>
+                    <a
+                      href={`#/${item.id}`}
+                      onClick={() => onNavigate?.()}
+                      aria-current={active ? 'page' : undefined}
+                      className={cx(
+                        'group flex items-center gap-2.5 rounded-[12px] px-2.5 py-2 text-[13px] font-semibold transition',
+                        active ? 'bg-white/10 text-white' : 'text-white/70 hover:bg-white/5 hover:text-white'
+                      )}
+                    >
+                      <span className={cx('text-[10px] font-bold w-5 tabular', active ? 'text-[#f5c542]' : 'text-white/40')}>{item.number}</span>
+                      <Icon size={16} aria-hidden="true" className={active ? 'text-[#f5c542]' : 'text-white/60 group-hover:text-white'} />
+                      <span className="truncate">{item.title}</span>
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         );
       })}
-    </ul>
+    </div>
   </nav>
 );
 
@@ -418,14 +435,14 @@ const Dashboard = ({ profile, onSignOut }) => {
           <RouteContext.Provider value={route}>
             <div className="min-h-screen lg:pl-[264px]">
               <aside className="hidden lg:block fixed inset-y-0 left-0 w-[264px] bg-[#0b1c30] no-print">
-                <Sidebar current={current.id} />
+                <Sidebar current={current.id} can={staff.can} />
               </aside>
 
               {menuOpen && (
                 <div className="fixed inset-0 z-40 lg:hidden no-print">
                   <div className="absolute inset-0 bg-slate-900/40" onClick={() => setMenuOpen(false)} aria-hidden="true" />
                   <aside className="absolute inset-y-0 left-0 w-[280px] bg-[#0b1c30] admin-fade">
-                    <Sidebar current={current.id} onNavigate={() => setMenuOpen(false)} onClose={() => setMenuOpen(false)} />
+                    <Sidebar current={current.id} can={staff.can} onNavigate={() => setMenuOpen(false)} onClose={() => setMenuOpen(false)} />
                   </aside>
                 </div>
               )}
@@ -484,7 +501,15 @@ const AuthGate = () => {
   const [state, setState] = useState({ phase: 'checking' });
   const interactive = useRef(false);
 
-  const signOutNow = useCallback(async (message) => {
+  const signOutNow = useCallback(async (message, { endSession = true } = {}) => {
+    // End the session on the server first, so the token is dead even if the
+    // browser is closed before Firebase forgets the sign-in
+    if (endSession && portalSession.get()) {
+      await adminFetch('/admin/session/end', { method: 'POST', quiet: true }).catch(() => {});
+    }
+
+    portalSession.clear();
+
     if (DEMO) {
       window.location.reload();
       return;
@@ -494,17 +519,24 @@ const AuthGate = () => {
     setState({ phase: 'signed-out', error: message || '' });
   }, []);
 
+  // The server ended the session (idle, revoked, signed out elsewhere)
+  useEffect(() => {
+    onSessionLost((message) => signOutNow(message, { endSession: false }));
+    return () => onSessionLost(null);
+  }, [signOutNow]);
+
   // Records the sign-in (and checks staff access) on the server
   const startSession = useCallback(async (user, fresh) => {
     try {
       let profile = null;
 
-      if (!fresh) {
-        profile = await adminFetch('/admin/session').catch(() => null);
+      if (!fresh && portalSession.get()) {
+        profile = await adminFetch('/admin/session', { quiet: true }).catch(() => null);
       }
 
       if (!profile) {
-        profile = await adminFetch('/admin/session', { method: 'POST' });
+        profile = await adminFetch('/admin/session', { method: 'POST', quiet: true });
+        portalSession.set(profile.session_token);
       }
 
       setState({ phase: 'ready', profile, user });
@@ -541,7 +573,9 @@ const AuthGate = () => {
     });
   }, [startSession]);
 
-  // Sign out after IDLE_MINUTES without any activity
+  // Sign out after the idle limit without any activity
+  const idleMinutes = Number(state.profile?.session_idle_minutes) || IDLE_MINUTES;
+
   useEffect(() => {
     if (state.phase !== 'ready') return undefined;
 
@@ -549,8 +583,8 @@ const AuthGate = () => {
     const reset = () => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        signOutNow(`You were signed out after ${IDLE_MINUTES} minutes without activity.`);
-      }, IDLE_MINUTES * 60 * 1000);
+        signOutNow(`You were signed out after ${idleMinutes} minutes without activity.`);
+      }, idleMinutes * 60 * 1000);
     };
 
     const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'];
@@ -561,7 +595,7 @@ const AuthGate = () => {
       clearTimeout(timer);
       events.forEach((name) => window.removeEventListener(name, reset));
     };
-  }, [state.phase, signOutNow]);
+  }, [state.phase, signOutNow, idleMinutes]);
 
   if (!DEMO && (!isFirebaseConfigured || !adminAuth)) {
     return (

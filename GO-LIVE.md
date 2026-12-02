@@ -163,6 +163,43 @@ reports, system monitoring, staff and permissions, and settings.
   `http://localhost:5173/admin.html`. It uses made-up data on a throwaway
   SQLite file.
 
+## 10. The marketplace upgrade
+
+Job verification codes on the server, evidence, payments ledger, refunds,
+disputes and the separate admin portal. Details are in
+`docs/MARKETPLACE-ARCHITECTURE.md`, `docs/ADMIN-PORTAL.md` and `docs/API.md`.
+Do these in order.
+
+1. **Back up the database** (step 6) before deploying the new backend.
+2. **Backend environment on Render:** add `GIGEZEE_SECRET_KEY`,
+   `RAZORPAY_WEBHOOK_SECRET`, and make sure `FIREBASE_SERVICE_ACCOUNT` and
+   `FIREBASE_DATABASE_URL` are set: the server writes verified steps to the
+   live orders, and new bookings only use server codes when it can. Add
+   the Twilio and SMTP values if codes and updates should go by SMS and
+   email. See `backend/.env.example`.
+3. **Deploy the backend.** On start it applies
+   `backend/migrations/003_marketplace.sql`: new tables, columns,
+   constraints, the ledger's append-only trigger and row level security.
+   It is idempotent. If the storage section can't run with the backend's
+   database role, the log says so: paste section 8 of that file into the
+   Supabase SQL editor once.
+4. **Deploy the Firebase rules** (`firebase deploy --only database`). The
+   previous rules file could not be deployed at all: it had a `"//"` key
+   at the top level, which Firebase refuses. Test them first with
+   `npm run test:rules` (needs Java).
+5. **Razorpay webhook:** Dashboard → Settings → Webhooks → add
+   `https://<api>/payments/webhook` with the secret from step 2 and the
+   events listed in `backend/.env.example`.
+6. **Ledger history:** in the portal, Financial Ledger → Backfill history.
+   It shows what it will post first and never posts anything twice.
+7. **Admin portal:** create its Vercel project (docs/ADMIN-PORTAL.md §5),
+   add its domain to Firebase authorised domains and to `ALLOWED_ORIGINS`.
+8. **Ship the apps.** Bookings made by the updated apps use server codes
+   and evidence; older APKs keep working the old way. Once every phone runs
+   the update, switch on Platform Settings → Require server codes for
+   every booking.
+9. **Check:** Data Integrity (More tools) should show every check OK.
+
 ---
 
 ## Still open
@@ -173,8 +210,9 @@ Honest list of what is not done:
 - **The rate limiter is per-process.** Fine on one Render instance; add
   Redis before scaling to more than one worker, or each worker allows
   the full quota on its own. The note is in `backend/app/rate_limit.py`.
-- **No automated tests.** Nothing here is covered by a test suite, so
-  every change is verified by hand.
+- **Phone bookings keep the fixed arrival code** read out on the call, and
+  are completed by the partner's cash confirmation, because the caller has
+  no app to show a new code. SMS completion codes for them are a next step.
 - **`GET /services/` and `GET /services/{id}` are public** on purpose —
   the service catalogue loads before sign-in and holds no personal data.
 - **The bundle is 1.4 MB** (365 KB gzipped) in one chunk. Not a

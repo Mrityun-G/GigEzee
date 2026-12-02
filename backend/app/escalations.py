@@ -16,6 +16,7 @@ from app.config import (
     STRIKE_WINDOW_DAYS,
     SUSPENSION_DAYS,
 )
+from app import disputes
 from app.database import SessionLocal
 from app.models.booking import Booking
 from app.models.escalation import Complaint, PartnerEscalation
@@ -189,6 +190,8 @@ def sweep(db: Session) -> int:
     for complaint, partner in unanswered:
         complaint.status = "ESCALATED"
         complaint.closed_at = datetime.utcnow()
+        disputes.log(db, "CUSTOMER", complaint.id, complaint.booking_id, "SYSTEM", "STATUS",
+                     "OPEN", "ESCALATED", "The partner didn't reply in time and was penalised")
 
         if penalize(
             db, partner, "COMPLAINT_UNANSWERED",

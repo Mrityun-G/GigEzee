@@ -24,6 +24,8 @@ from app.models.app_config import AppConfig
 from app.models.client_error import ClientError
 from app.models.diagnosis import Diagnosis
 from app.models.staff import AdminAuditLog, StaffMember, UserSignIn
+# Every marketplace table (verification, evidence, money, disputes...)
+import app.models  # noqa: F401
 
 from app.routers.user import router as user_router
 from app.routers.partner import router as partner_router
@@ -42,7 +44,8 @@ from app.routers.diagnosis import router as diagnosis_router
 from app.routers.me import router as me_router
 from app.routers.app_config import router as app_config_router
 
-from app.app_config import seed_app_config
+from app.app_config import add_new_complaint_reasons, seed_app_config
+from app.schema_upgrade import apply_marketplace_migration, create_original_tables
 from app.routers.client_errors import router as client_errors_router
 from app.routers.speech import router as speech_router
 from app.routers.admin_core import router as admin_core_router
@@ -50,6 +53,12 @@ from app.routers.admin_people import router as admin_people_router
 from app.routers.admin_ops import router as admin_ops_router
 from app.routers.admin_money import router as admin_money_router
 from app.routers.admin_insight import router as admin_insight_router
+from app.routers.jobs import router as jobs_router
+from app.routers.admin_jobs import router as admin_jobs_router
+from app.routers.admin_evidence import router as admin_evidence_router
+from app.routers.admin_finance import router as admin_finance_router
+from app.routers.admin_disputes import router as admin_disputes_router
+from app.routers.admin_dashboard import router as admin_dashboard_router
 
 from app.escalations import start_sweeper
 from app.rate_limit import RateLimitMiddleware
@@ -109,16 +118,26 @@ app.include_router(app_config_router)
 app.include_router(client_errors_router)
 app.include_router(speech_router)
 
+# Arrival and completion codes, evidence, notes (customer and partner apps)
+app.include_router(jobs_router)
+
 # The admin dashboard (/admin in the web app)
 app.include_router(admin_core_router)
 app.include_router(admin_people_router)
 app.include_router(admin_ops_router)
 app.include_router(admin_money_router)
 app.include_router(admin_insight_router)
+app.include_router(admin_jobs_router)
+app.include_router(admin_evidence_router)
+app.include_router(admin_finance_router)
+app.include_router(admin_disputes_router)
+app.include_router(admin_dashboard_router)
 
 
-# Create database tables
-Base.metadata.create_all(bind=engine)
+# Create database tables. The marketplace tables come from
+# migrations/003_marketplace.sql further down, after the original tables
+# they reference exist and have their later columns.
+create_original_tables(engine)
 
 
 # create_all only creates missing tables; add columns introduced later
@@ -224,11 +243,17 @@ with engine.begin() as connection:
     ))
 
 
+# Verification, evidence, payments, ledger, refunds, disputes, sessions:
+# idempotent SQL with constraints, the ledger trigger and RLS
+apply_marketplace_migration(engine)
+
+
 # Services match the tiles customers see on Home; fees, limits and app
 # text get their first values
 with SessionLocal() as db:
     sync_service_catalog(db)
     seed_app_config(db)
+    add_new_complaint_reasons(db)
 
 
 # Look for overdue jobs and unanswered complaints while the server runs

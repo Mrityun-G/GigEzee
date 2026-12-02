@@ -77,6 +77,15 @@ class BookingDetail(Base):
 
     # The Route transfer of partner_payout is in booking_payouts
 
+    # Where the job is, in the words staff use (app/lifecycle.py): PENDING,
+    # PARTNER_ACCEPTED, PARTNER_ARRIVED, IN_PROGRESS, COMPLETION_REQUESTED,
+    # COMPLETED, CANCELLED, DISPUTED, REFUNDED...
+    lifecycle_status = Column(String, nullable=True, index=True)
+
+    # SERVER when the arrival and completion codes are issued and checked
+    # by the backend (app/otp.py); empty for bookings made by older apps
+    verification_mode = Column(String, nullable=True)
+
     accepted_at = Column(DateTime, nullable=True)
 
     completed_at = Column(DateTime, nullable=True)

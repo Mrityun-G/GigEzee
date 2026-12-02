@@ -6,6 +6,8 @@ from typing import Optional, Union
 from uuid import UUID
 from datetime import datetime
 
+from app import lifecycle
+from app.app_config import setting
 from app.authz import has_permission, is_admin, owns_partner, require_user
 from app.database import get_db
 from app.models.booking import Booking
@@ -108,6 +110,10 @@ class BookingSync(BaseModel):
 
     rating: Optional[int] = None
     feedback: Optional[str] = None
+
+    # "SERVER" when the app uses backend-issued arrival and completion
+    # codes for this booking (app/otp.py); older apps don't send it
+    verification_mode: Optional[str] = None
 
 
 def parse_timestamp(value: Timestamp) -> Optional[datetime]:
@@ -220,7 +226,13 @@ def create_booking_record(db: Session, data: BookingSync):
     detail = BookingDetail(
         booking_id=booking.id,
         firebase_order_id=data.firebase_order_id,
-        base_amount=data.total_amount or 0.0
+        base_amount=data.total_amount or 0.0,
+        verification_mode=(
+            lifecycle.SERVER_MODE
+            if (data.verification_mode or "").upper() == lifecycle.SERVER_MODE
+            or setting("require_server_otp") >= 1
+            else None
+        )
     )
 
     db.add(detail)
@@ -339,7 +351,42 @@ def sync_recipient(db: Session, booking: Booking, data: BookingSync):
     record.notes = (person.notes or "").strip() or None
 
 
-def apply_sync(db: Session, data: BookingSync) -> Booking:
+# Statuses a server-mode booking only reaches through the backend's own
+# verification (routers/jobs.py), never because a device said so
+SERVER_OWNED = {"IN_PROGRESS": "started_at", "COMPLETED": "completion_verified_at"}
+
+STATUS_ORDER = {"PENDING": 0, "ACCEPTED": 1, "IN_PROGRESS": 2, "COMPLETED": 3}
+
+
+def allowed_status(db: Session, booking: Booking, detail: BookingDetail, proposed: str) -> str:
+    """
+    The status to store. Bookings from older apps take what the device
+    says, as before. A server-mode booking can't be pushed into work or
+    completion by a device - only the backend's verified steps do that -
+    and can't slide back from a step the backend already verified.
+    """
+    if not lifecycle.is_server_mode(detail):
+        return proposed
+
+    report = lifecycle.report_for(db, booking.id, create=False)
+    current = booking.status
+
+    needed = SERVER_OWNED.get(proposed)
+
+    if needed and (report is None or getattr(report, needed) is None):
+        return current if current else "ACCEPTED"
+
+    if (
+        current in STATUS_ORDER and proposed in STATUS_ORDER
+        and STATUS_ORDER[proposed] < STATUS_ORDER[current]
+        and STATUS_ORDER[current] >= STATUS_ORDER["IN_PROGRESS"]
+    ):
+        return current
+
+    return proposed
+
+
+def apply_sync(db: Session, data: BookingSync, caller: Optional[User] = None) -> Booking:
     detail = db.query(BookingDetail).filter(
         BookingDetail.firebase_order_id == data.firebase_order_id
     ).first()
@@ -351,7 +398,17 @@ def apply_sync(db: Session, data: BookingSync) -> Booking:
     else:
         booking, detail = create_booking_record(db, data)
 
-    booking.status = booking_status_for(data)
+    # An app that uses server codes may say so after the first sync (the
+    # partner's phone sometimes syncs first), but only before work starts
+    if (
+        detail.verification_mode is None
+        and (data.verification_mode or "").upper() == lifecycle.SERVER_MODE
+        and booking.status in ("PENDING", "ACCEPTED")
+        and (data.current_step or 0) < 4
+    ):
+        detail.verification_mode = lifecycle.SERVER_MODE
+
+    booking.status = allowed_status(db, booking, detail, booking_status_for(data))
 
     scheduled_at = parse_timestamp(data.scheduled_at)
 
@@ -370,7 +427,8 @@ def apply_sync(db: Session, data: BookingSync) -> Booking:
         booking.latitude = data.latitude
         booking.longitude = data.longitude
 
-    detail.current_step = data.current_step
+    if not lifecycle.is_server_mode(detail) or (data.current_step or 0) < 4:
+        detail.current_step = data.current_step
 
     if data.duration_minutes:
         detail.duration_minutes = data.duration_minutes
@@ -392,9 +450,19 @@ def apply_sync(db: Session, data: BookingSync) -> Booking:
         detail.payment_status = data.payment_status
 
     detail.accepted_at = parse_timestamp(data.accepted_at) or detail.accepted_at
-    detail.completed_at = parse_timestamp(data.completed_at) or detail.completed_at
+    if not lifecycle.is_server_mode(detail) or booking.status == "COMPLETED":
+        detail.completed_at = parse_timestamp(data.completed_at) or detail.completed_at
 
     sync_review(db, booking, data)
+
+    lifecycle.refresh(
+        db, booking, detail, "SYNC",
+        actor_user_id=caller.id if caller else None,
+        actor_role=(
+            "CUSTOMER" if caller and caller.id == booking.user_id
+            else "PARTNER" if caller else None
+        ),
+    )
 
     return booking
 
@@ -633,13 +701,13 @@ def sync_booking(
     require_order_party(db, caller, data)
 
     try:
-        booking = apply_sync(db, data)
+        booking = apply_sync(db, data, caller)
         db.commit()
     except IntegrityError:
         # Both devices synced a new order at the same moment; the other
         # request created it, so apply this update to that record
         db.rollback()
-        booking = apply_sync(db, data)
+        booking = apply_sync(db, data, caller)
         db.commit()
 
     return {

@@ -30,6 +30,103 @@ SETTINGS = {
     # GST added on top of a bill, half CGST and half SGST. Charged only
     # once a GSTIN is set below (see app/tax.py).
     "gst_percent": {"default": 18.0, "min": 0, "max": 28},
+
+    # ---- Job verification codes (app/otp.py) ----
+    # Minutes an arrival or completion code stays usable
+    "otp_expiry_minutes": {"default": 10, "min": 2, "max": 60},
+    # Wrong tries before a code locks
+    "otp_max_attempts": {"default": 5, "min": 1, "max": 10},
+    # New codes per booking and stage in any hour (each may be an SMS)
+    "otp_max_issues_per_hour": {"default": 6, "min": 1, "max": 30},
+    # 1: every new booking uses backend codes, even from older apps
+    "require_server_otp": {"default": 0, "min": 0, "max": 1},
+
+    # ---- Evidence (app/evidence_store.py) ----
+    # Photos the partner must add before work can start / before asking
+    # the customer for the completion code
+    "evidence_min_before": {"default": 1, "min": 0, "max": 10},
+    "evidence_min_after": {"default": 1, "min": 0, "max": 10},
+    # How long evidence is kept before the retention purge may remove it
+    "evidence_retention_days": {"default": 365, "min": 30, "max": 3650},
+
+    # ---- Money ----
+    # Days after payment within which a refund can be raised
+    "refund_window_days": {"default": 30, "min": 1, "max": 365},
+    # 1: partner withdrawals wait for a finance admin before paying out
+    "payout_approval_required": {"default": 0, "min": 0, "max": 1},
+
+    # ---- Admin portal ----
+    # Minutes without a request before a staff session ends
+    "admin_session_idle_minutes": {"default": 30, "min": 5, "max": 240},
+
+    # ---- Notifications (app/messaging.py) ----
+    "sms_enabled": {"default": 1, "min": 0, "max": 1},
+    "email_enabled": {"default": 1, "min": 0, "max": 1},
+}
+
+# How the platform settings above appear in the admin portal, and the
+# permission needed to change each. Fees and GST keep their own form.
+PLATFORM_SETTINGS = {
+    "otp_expiry_minutes": {
+        "group": "Job verification codes", "label": "Code lifetime (minutes)",
+        "hint": "How long an arrival or completion code works after it is sent.",
+        "permission": "settings", "step": 1,
+    },
+    "otp_max_attempts": {
+        "group": "Job verification codes", "label": "Wrong tries allowed",
+        "hint": "After this many wrong codes the code locks and a new one is needed.",
+        "permission": "settings", "step": 1,
+    },
+    "otp_max_issues_per_hour": {
+        "group": "Job verification codes", "label": "New codes per hour",
+        "hint": "Per booking and stage. Each can be an SMS, so this also caps SMS cost.",
+        "permission": "settings", "step": 1,
+    },
+    "require_server_otp": {
+        "group": "Job verification codes", "label": "Require server codes for every booking",
+        "hint": "Off: only bookings from the updated app use backend codes. Turn on once every phone runs the update.",
+        "permission": "settings", "boolean": True,
+    },
+    "evidence_min_before": {
+        "group": "Evidence", "label": "Before-service photos required",
+        "hint": "The partner can't start work until this many are uploaded.",
+        "permission": "settings", "step": 1,
+    },
+    "evidence_min_after": {
+        "group": "Evidence", "label": "After-service photos required",
+        "hint": "The partner can't ask for the completion code until this many are uploaded.",
+        "permission": "settings", "step": 1,
+    },
+    "evidence_retention_days": {
+        "group": "Evidence", "label": "Keep evidence for (days)",
+        "hint": "After this, files may be purged unless the booking is disputed or under investigation.",
+        "permission": "settings", "step": 1,
+    },
+    "refund_window_days": {
+        "group": "Refunds and payouts", "label": "Refund window (days after payment)",
+        "hint": "Refunds can't be raised for payments older than this.",
+        "permission": "settings", "step": 1,
+    },
+    "payout_approval_required": {
+        "group": "Refunds and payouts", "label": "Finance approves every withdrawal",
+        "hint": "On: partner withdrawals wait for a finance admin, even when RazorpayX could pay at once.",
+        "permission": "settings", "boolean": True,
+    },
+    "admin_session_idle_minutes": {
+        "group": "Admin portal", "label": "Sign out after idle (minutes)",
+        "hint": "A staff session ends after this long without a request.",
+        "permission": "staff", "step": 5,
+    },
+    "sms_enabled": {
+        "group": "Notifications", "label": "Send SMS",
+        "hint": "Codes and job updates by SMS, when an SMS provider is configured.",
+        "permission": "settings", "boolean": True,
+    },
+    "email_enabled": {
+        "group": "Notifications", "label": "Send email",
+        "hint": "Payment, refund and complaint updates by email, when SMTP is configured.",
+        "permission": "settings", "boolean": True,
+    },
 }
 
 # Text settings. An empty GSTIN means GigEzee isn't registered for GST
@@ -37,6 +134,18 @@ SETTINGS = {
 TEXT_SETTINGS = {
     "gstin": "",
 }
+
+# Reasons added with the complaints and disputes upgrade. They are
+# appended once to a database that still has the original list (see
+# add_new_complaint_reasons); staff can rename them like any other.
+NEW_COMPLAINT_REASONS = [
+    {"value": "INCOMPLETE", "label": "Work left incomplete"},
+    {"value": "DAMAGED_PROPERTY", "label": "Something was damaged"},
+    {"value": "FAKE_COMPLETION", "label": "Marked done but not done"},
+    {"value": "MISSING_EQUIPMENT", "label": "Equipment or parts missing"},
+    {"value": "PAYMENT_ISSUE", "label": "Problem with the payment"},
+    {"value": "REFUND_ISSUE", "label": "Problem with a refund"},
+]
 
 # Shown in the app. {trust_fee} and {commission_percent} in the FAQ are
 # filled in with the current settings.
@@ -120,7 +229,7 @@ CONTENT = {
         {"value": "OVERCHARGED", "label": "Charged more than agreed"},
         {"value": "BEHAVIOUR", "label": "Rude or unsafe behaviour"},
         {"value": "OTHER", "label": "Something else"},
-    ],
+    ] + NEW_COMPLAINT_REASONS,
 }
 
 CACHE_SECONDS = 30
@@ -145,6 +254,34 @@ def seed_app_config(db: Session) -> None:
     db.commit()
 
 
+COMPLAINT_REASONS_MARKER = "complaint_reasons_v2_added"
+
+
+def add_new_complaint_reasons(db: Session) -> None:
+    """
+    Append the reasons in NEW_COMPLAINT_REASONS to the stored list, once.
+    A marker row records that it ran, so a reason staff later remove
+    isn't added back on the next start.
+    """
+    if db.get(AppConfig, COMPLAINT_REASONS_MARKER) is not None:
+        return
+
+    row = db.get(AppConfig, "complaint_reasons")
+
+    if row is not None and isinstance(row.value, list):
+        present = {item.get("value") for item in row.value if isinstance(item, dict)}
+        missing = [item for item in NEW_COMPLAINT_REASONS if item["value"] not in present]
+
+        if missing:
+            row.value = list(row.value) + missing
+            row.updated_at = datetime.utcnow()
+            row.updated_by = "upgrade"
+
+    db.add(AppConfig(key=COMPLAINT_REASONS_MARKER, value=True, updated_by="upgrade"))
+    db.commit()
+    forget_cached_values()
+
+
 def _values() -> dict:
     with _lock:
         if time.time() - _cache["loaded_at"] < CACHE_SECONDS and _cache["values"]:
@@ -163,6 +300,14 @@ def _values() -> dict:
 def forget_cached_values() -> None:
     with _lock:
         _cache["loaded_at"] = 0.0
+
+
+def stored_value(key: str, default=None):
+    """Any stored value by key (cached), or `default`."""
+    try:
+        return _values().get(key, default)
+    except Exception:
+        return default
 
 
 def setting(key: str) -> float:

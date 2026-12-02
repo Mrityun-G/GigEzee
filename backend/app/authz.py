@@ -35,12 +35,46 @@ def signed_in_user(db: Session, firebase_uid: str) -> User:
     return user
 
 
+# A suspended account can still do these: pay what it owes, raise or
+# follow a complaint, and delete itself
+SUSPENDED_ALLOWED_PREFIXES = ("/payments/", "/complaints", "/users/me", "/me/notifications/read")
+
+READ_METHODS = ("GET", "HEAD", "OPTIONS")
+
+
+def suspended_error() -> HTTPException:
+    return HTTPException(
+        status_code=403,
+        detail={
+            "code": "account_suspended",
+            "message": (
+                "Your GigEzee account is suspended, so it can't make changes. "
+                "Contact GigEzee support if you think this is a mistake."
+            ),
+        },
+    )
+
+
 def require_user(
+    request: Request,
     firebase_uid: str = Depends(current_firebase_uid),
     db: Session = Depends(get_db)
 ) -> User:
-    """FastAPI dependency: the GigEzee user behind the request."""
-    return signed_in_user(db, firebase_uid)
+    """
+    FastAPI dependency: the GigEzee user behind the request. A suspended
+    account can read its own data but not change anything, apart from
+    paying, complaints and deleting itself.
+    """
+    user = signed_in_user(db, firebase_uid)
+
+    if (
+        getattr(user, "account_status", "ACTIVE") == "SUSPENDED"
+        and request.method not in READ_METHODS
+        and not request.url.path.startswith(SUSPENDED_ALLOWED_PREFIXES)
+    ):
+        raise suspended_error()
+
+    return user
 
 
 # =========================================================
@@ -55,6 +89,7 @@ def require_user(
 OWNER = "OWNER"
 ADMIN = "ADMIN"
 FINANCE = "FINANCE"
+OPERATIONS = "OPERATIONS"
 SUPPORT = "SUPPORT"
 VIEWER = "VIEWER"
 
@@ -75,32 +110,81 @@ PERMISSIONS = {
     "accounts": "Refresh sign-in data from Firebase",
     "settings": "Change app settings and content",
     "audit": "See the staff audit trail",
-    "staff": "Add or remove staff and change roles",
+    "staff": "Add or remove staff, change roles and end sessions",
+    "customers": "Suspend or restore customer accounts",
+    "evidence": "Review job photos and videos",
+    "verification_override": "Complete an arrival or completion step without the code",
+    "refunds": "Approve and send refunds",
+    "ledger": "Post ledger adjustments and rebuild the ledger",
 }
 
-ROLE_PERMISSIONS = {
+# The built-in rights of each role. A Super Admin can adjust them in the
+# portal (stored as the role_permissions setting); see effective_permissions.
+DEFAULT_ROLE_PERMISSIONS = {
     OWNER: frozenset(PERMISSIONS),
     ADMIN: frozenset(PERMISSIONS) - {"staff"},
-    FINANCE: frozenset({"view", "finance", "export"}),
-    SUPPORT: frozenset({"view", "trust", "emergency", "communications", "notify"}),
+    FINANCE: frozenset({"view", "finance", "refunds", "ledger", "export"}),
+    OPERATIONS: frozenset({
+        "view", "partners", "documents", "bookings", "services", "evidence",
+        "verification_override", "emergency", "customers", "trust",
+        "communications", "export",
+    }),
+    SUPPORT: frozenset({"view", "trust", "emergency", "communications", "notify", "evidence"}),
     VIEWER: frozenset({"view"}),
 }
 
+# Kept under the old name: other modules read the role list from it
+ROLE_PERMISSIONS = DEFAULT_ROLE_PERMISSIONS
+
 ROLE_LABELS = {
-    OWNER: "Owner",
+    OWNER: "Super Admin",
     ADMIN: "Admin",
-    FINANCE: "Finance",
-    SUPPORT: "Support",
+    FINANCE: "Finance Admin",
+    OPERATIONS: "Operations Admin",
+    SUPPORT: "Support Admin",
     VIEWER: "Viewer",
 }
 
 ROLE_DESCRIPTIONS = {
-    OWNER: "Everything, including adding staff. Owners are set in GIGEZEE_ADMIN_EMAILS.",
+    OWNER: "Everything, including staff, roles and sessions. Super Admins are set in GIGEZEE_ADMIN_EMAILS.",
     ADMIN: "Everything except managing staff.",
-    FINANCE: "Payments, payouts and withdrawals, and report downloads.",
-    SUPPORT: "Complaints, emergencies, booking chats and notifications.",
+    FINANCE: "Payments, refunds, payouts, the ledger and report downloads.",
+    OPERATIONS: "Partners, verification, bookings, evidence, services and customer accounts.",
+    SUPPORT: "Complaints, evidence review, emergencies, booking chats and notifications.",
     VIEWER: "Read-only access to the dashboards.",
 }
+
+# Only a Super Admin ever has these, whatever the overrides say
+OWNER_ONLY = frozenset({"staff"})
+
+# Every role keeps these, so nobody can be locked out of the portal
+ALWAYS = frozenset({"view"})
+
+ROLE_PERMISSIONS_KEY = "role_permissions"
+
+
+def permission_overrides() -> dict:
+    """{role: [permission, ...]} saved by a Super Admin, or {}."""
+    from app.app_config import stored_value
+
+    value = stored_value(ROLE_PERMISSIONS_KEY, {})
+    return value if isinstance(value, dict) else {}
+
+
+def effective_permissions(role: Optional[str]) -> frozenset:
+    if role not in DEFAULT_ROLE_PERMISSIONS:
+        return frozenset()
+
+    if role == OWNER:
+        return DEFAULT_ROLE_PERMISSIONS[OWNER]
+
+    override = permission_overrides().get(role)
+
+    if not isinstance(override, list):
+        return DEFAULT_ROLE_PERMISSIONS[role]
+
+    chosen = {item for item in override if item in PERMISSIONS} - OWNER_ONLY
+    return frozenset(chosen | ALWAYS)
 
 
 def staff_role(user: Optional[User]) -> Optional[str]:
@@ -123,7 +207,7 @@ def staff_role(user: Optional[User]) -> Optional[str]:
 
     member = db.get(StaffMember, email)
 
-    if member and member.active and member.role in ROLE_PERMISSIONS:
+    if member and member.active and member.role in DEFAULT_ROLE_PERMISSIONS:
         return member.role
 
     return None
@@ -136,7 +220,7 @@ def is_admin(user: User) -> bool:
 
 def has_permission(user: User, permission: str) -> bool:
     role = staff_role(user)
-    return bool(role) and permission in ROLE_PERMISSIONS[role]
+    return bool(role) and permission in effective_permissions(role)
 
 
 def client_ip(request: Optional[Request]) -> Optional[str]:
@@ -153,10 +237,20 @@ def client_ip(request: Optional[Request]) -> Optional[str]:
 
 
 def _staff_or_403(user: User, request: Request) -> str:
+    from app import admin_sessions
+
     role = staff_role(user)
 
     if not role:
         raise HTTPException(status_code=403, detail="GigEzee staff only")
+
+    # The Firebase token says who this is; the session says they are still
+    # signed in to the portal (see app/admin_sessions.py)
+    if admin_sessions.REQUIRED:
+        session = admin_sessions.check(
+            object_session(user), user, request.headers.get(admin_sessions.HEADER)
+        )
+        user.admin_session_id = session.id
 
     # Read by app.audit when the endpoint records what this person did
     user.audit_ip = client_ip(request)
@@ -178,7 +272,7 @@ def require_permission(permission: str):
     def dependency(request: Request, user: User = Depends(require_user)) -> User:
         role = _staff_or_403(user, request)
 
-        if permission not in ROLE_PERMISSIONS[role]:
+        if permission not in effective_permissions(role):
             raise HTTPException(
                 status_code=403,
                 detail=(

@@ -54,6 +54,18 @@ class Complaint(Base):
 
     admin_note = Column(Text, nullable=True)
 
+    # One of app/models/dispute.CATEGORIES, worked out from the reason when
+    # the complaint is raised; staff can change it
+    category = Column(String, nullable=True)
+
+    # LOW, NORMAL, HIGH or URGENT
+    priority = Column(String, nullable=False, default="NORMAL", server_default="NORMAL")
+
+    # Email of the staff member handling it
+    assigned_to = Column(String, nullable=True)
+
+    resolution_notes = Column(Text, nullable=True)
+
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
     respond_by = Column(DateTime, nullable=False)

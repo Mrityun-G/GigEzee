@@ -1,31 +1,42 @@
+/*
+  Realtime Database rules for GigEzee's live booking relay.
+
+  Two trees are used:
+    orders/<order id>           the one shared record of a job
+    bookingRequests/<partner>/  offers waiting for a partner to accept
+
+  A database left in test mode is readable and writable by the whole
+  internet, which would mean anyone could read every customer's
+  address and live GPS, or rewrite the safety PIN on a job in
+  progress. These rules require a Firebase sign-in for every read and
+  write, cap the size of what can be written, and keep the trees out
+  of one listable root.
+
+  KNOWN GAP: a signed-in user can still read another user's order if
+  they know its id. Closing that needs customerUid and partnerUid
+  (Firebase uids) stored on each order so the rule can compare them
+  with auth.uid - today the order carries Supabase UUIDs, which auth
+  cannot be matched against. Tracked as the next step.
+
+  Deploy:  firebase deploy --only database
+
+  chats/<order key>/messages   the booking chat: text, video clips
+                               (links to Storage) and call notes
+  calls/<order key>            the handshake for a live video call;
+                               the call itself goes phone to phone
+
+  orderVerifications/<order id>  arrival, start and completion times the
+                                 backend verified with the customer's code.
+                                 No device can write it (only the server's
+                                 service account, which bypasses these rules).
+                                 A server-code order (otpMode 'server') can
+                                 only reach currentStep 4 or 5 once the
+                                 matching time is there.
+
+  Firebase rules files accept comments like this one, but no keys other
+  than "rules" at the top level (a "//" key made the file undeployable).
+*/
 {
-  "//": [
-    "Realtime Database rules for GigEzee's live booking relay.",
-    "",
-    "Two trees are used:",
-    "  orders/<order id>           the one shared record of a job",
-    "  bookingRequests/<partner>/  offers waiting for a partner to accept",
-    "",
-    "A database left in test mode is readable and writable by the whole",
-    "internet, which would mean anyone could read every customer's",
-    "address and live GPS, or rewrite the safety PIN on a job in",
-    "progress. These rules require a Firebase sign-in for every read and",
-    "write, cap the size of what can be written, and keep the trees out",
-    "of one listable root.",
-    "",
-    "KNOWN GAP: a signed-in user can still read another user's order if",
-    "they know its id. Closing that needs customerUid and partnerUid",
-    "(Firebase uids) stored on each order so the rule can compare them",
-    "with auth.uid - today the order carries Supabase UUIDs, which auth",
-    "cannot be matched against. Tracked as the next step.",
-    "",
-    "Deploy:  firebase deploy --only database",
-    "",
-    "chats/<order key>/messages   the booking chat: text, video clips",
-    "                             (links to Storage) and call notes",
-    "calls/<order key>            the handshake for a live video call;",
-    "                             the call itself goes phone to phone"
-  ],
   "rules": {
     ".read": false,
     ".write": false,
@@ -33,6 +44,7 @@
       "$orderId": {
         ".read": "auth != null",
         ".write": "auth != null",
+        ".validate": "data.child('otpMode').val() != 'server' || newData.child('otpMode').val() == 'server'",
         "orderId": {
           ".validate": "newData.isString() && newData.val().length <= 128"
         },
@@ -79,6 +91,12 @@
               ".validate": "newData.isString() && newData.val().length <= 2000"
             }
           }
+        },
+        "otpMode": {
+          ".validate": "newData.val() == 'server' && (!data.exists() || data.val() == 'server')"
+        },
+        "currentStep": {
+          ".validate": "newData.isNumber() && (newData.parent().child('otpMode').val() != 'server' || newData.val() < 4 || (newData.val() < 5 && root.child('orderVerifications').child($orderId).child('startedAt').exists()) || root.child('orderVerifications').child($orderId).child('completionAt').exists())"
         }
       }
     },
@@ -148,6 +166,11 @@
             }
           }
         }
+      }
+    },
+    "orderVerifications": {
+      "$orderId": {
+        ".read": "auth != null"
       }
     }
   }
