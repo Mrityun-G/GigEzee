@@ -8,6 +8,7 @@ import { LiveMap } from '../components/LiveMap';
 import { RepairBill } from '../components/RepairBill';
 import { useSecondsLeft } from '../lib/useSecondsLeft';
 import { relationLabel } from '../lib/bookFor';
+import { CustomerCodePanel } from '../components/CustomerCodePanel';
 
 export const LiveTrackingScreen = () => {
   const {
@@ -26,8 +27,13 @@ export const LiveTrackingScreen = () => {
     respondToExtraCharge,
     cancelBookingRequest,
     closeFinishedBooking,
-    trustFee
+    trustFee,
+    smsCodes
   } = useApp();
+
+  // Codes issued and checked by the server (newer bookings); older ones
+  // keep the codes the phones rotate themselves
+  const serverCodes = activeOrder.otpMode === 'server';
 
   const extraCharges = Object.entries(activeOrder.extraCharges || {}).sort(
     ([, a], [, b]) => (a.createdAt || 0) - (b.createdAt || 0)
@@ -620,13 +626,20 @@ export const LiveTrackingScreen = () => {
                     : ''}
                   <br />
                   {activeOrder.currentStep >= 4
-                    ? 'The helper is with them now. Ask for the completion code when the job is done.'
+                    ? serverCodes
+                      ? 'The helper is with them now. When the job is done, give the helper the completion code shown below.'
+                      : 'The helper is with them now. Ask for the completion code when the job is done.'
                     : 'The helper will call you on arrival. Share the code below only once you have confirmed they are at the door.'}
                 </p>
               </div>
             )}
 
             {/* Verification PIN Box */}
+            {serverCodes ? (
+              activeOrder.currentStep < 4 && (
+                <CustomerCodePanel order={activeOrder} helperName={helperFirstName} smsCodes={smsCodes} showToast={showToast} />
+              )
+            ) : (
             <div className="bg-[#dce9ff]/70 rounded-2xl p-3 flex items-center justify-between gap-2 border border-slate-200/60">
               <div className="flex items-center gap-2 min-w-0">
                 <div className="w-8 h-8 rounded-full bg-[#ffdbcc] text-[#a14000] flex items-center justify-center shrink-0">
@@ -662,10 +675,16 @@ export const LiveTrackingScreen = () => {
                 </button>
               </div>
             </div>
+            )}
           </div>
 
+          {/* Completion code, server-issued: the customer gives it to the partner */}
+          {serverCodes && activeOrder.currentStep === 4 && (
+            <CustomerCodePanel order={activeOrder} helperName={helperFirstName} smsCodes={smsCodes} showToast={showToast} />
+          )}
+
           {/* Completion Verification Card — shown once the partner has started work */}
-          {activeOrder.currentStep === 4 && (
+          {!serverCodes && activeOrder.currentStep === 4 && (
             <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-100 flex flex-col gap-3">
               <div className="flex items-center gap-2">
                 <div className="w-9 h-9 rounded-full bg-[#6ffbbe]/40 text-[#006c49] flex items-center justify-center shrink-0">

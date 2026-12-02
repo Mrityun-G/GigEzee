@@ -15,6 +15,7 @@ import {
 import { useSecondsLeft } from '../lib/useSecondsLeft';
 import { documentFileError } from '../lib/validators';
 import { PartnerPayouts } from '../components/PartnerPayouts';
+import { PartnerJobPanel, PartnerReportProblem } from '../components/PartnerJobPanel';
 import { PartnerReliability } from '../components/PartnerReliability';
 import { PartnerWorkingHours } from '../components/PartnerWorkingHours';
 import { Avatar } from '../components/Avatar';
@@ -1018,6 +1019,10 @@ export const PartnerDashboard = () => {
   // and settling every extra cost, so the code is held back until then
   const canShareCompletionCode =
     Boolean(activeOrder.repairPhotoUrl) && !hasPendingExtraCharge;
+
+  // Codes issued and checked by the server, with evidence at each stage
+  // (newer bookings); older ones keep the codes the phones rotate
+  const serverCodes = activeOrder.otpMode === 'server';
 
   const handleRequestExtraCharge = async () => {
     if (isSendingExtra) return;
@@ -2052,7 +2057,18 @@ export const PartnerDashboard = () => {
             </section>
           )}
 
-        {activeOrder.currentStep >= 3 &&
+        {serverCodes &&
+          activeOrder.currentStep >= 3 &&
+          activeOrder.currentStep <= 4 && (
+            <PartnerJobPanel
+              order={activeOrder}
+              showToast={showToast}
+              onFinalPhoto={(file) => submitRepairPhoto(file)}
+            />
+          )}
+
+        {!serverCodes &&
+          activeOrder.currentStep >= 3 &&
   activeOrder.currentStep < 4 && (
           <section className="bg-white rounded-2xl p-4 shadow-xs border border-slate-100 space-y-3">
 
@@ -2106,6 +2122,7 @@ export const PartnerDashboard = () => {
         )}
 
         {activeOrder.currentStep === 4 &&
+          !serverCodes &&
           !isPhoneBooking &&
           activeOrder.completionOtp &&
           canShareCompletionCode && (
@@ -2264,7 +2281,7 @@ export const PartnerDashboard = () => {
           </section>
         )}
 
-        {activeOrder.currentStep === 4 && (
+        {activeOrder.currentStep === 4 && !serverCodes && (
           <section className="bg-white rounded-2xl p-4 shadow-xs border border-slate-100 flex flex-col gap-3">
 
             <div className="flex items-center gap-3">
@@ -2366,6 +2383,10 @@ export const PartnerDashboard = () => {
               </button>
             </section>
           )}
+
+        {!isPhoneBooking && activeOrder.currentStep >= 3 && (
+          <PartnerReportProblem order={activeOrder} showToast={showToast} />
+        )}
 
         {!isPhoneBooking && (
         <button

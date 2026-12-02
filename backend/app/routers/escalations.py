@@ -7,10 +7,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, aliased
 
-from app import audit
+from app import audit, disputes
 from app.auth import current_firebase_uid
 from app.authz import (  # noqa: F401  (re-exported for older imports)
     PERMISSIONS,
+    effective_permissions,
     ROLE_LABELS,
     ROLE_PERMISSIONS,
     is_admin,
@@ -86,6 +87,8 @@ def complaint_response(complaint: Complaint) -> dict:
         "status": complaint.status,
         "partner_response": complaint.partner_response,
         "admin_note": complaint.admin_note,
+        "category": complaint.category,
+        "resolution_notes": complaint.resolution_notes,
         "created_at": to_iso_utc(complaint.created_at),
         "respond_by": to_iso_utc(complaint.respond_by),
         "responded_at": to_iso_utc(complaint.responded_at),
@@ -186,12 +189,17 @@ def create_complaint(
         partner_id=booking.partner_id,
         customer_id=customer.id,
         reason=data.reason,
+        category=disputes.category_for_reason(data.reason),
         description=data.description.strip() or None,
         created_at=now,
         respond_by=now + timedelta(hours=COMPLAINT_RESPONSE_HOURS)
     )
 
     db.add(complaint)
+    db.flush()
+    disputes.log(db, "CUSTOMER", complaint.id, booking.id, "CUSTOMER", "CREATED",
+                 to_status="OPEN", note=f"{reason_label(data.reason)}: {complaint.description or ''}",
+                 actor_user_id=customer.id)
     db.commit()
 
     return complaint_response(complaint)
@@ -218,8 +226,12 @@ def resolve_complaint(
     if complaint.status not in ("OPEN", "RESPONDED"):
         raise HTTPException(status_code=409, detail="This complaint is already closed.")
 
+    previous = complaint.status
     complaint.status = "RESOLVED"
     complaint.closed_at = datetime.utcnow()
+    disputes.log(db, "CUSTOMER", complaint.id, complaint.booking_id, "CUSTOMER", "RESOLVED",
+                 previous, "RESOLVED", "The customer is satisfied", actor_user_id=complaint.customer_id)
+    disputes.clear_dispute(db, complaint.booking_id, "Complaint resolved by the customer")
     db.commit()
 
     return complaint_response(complaint)
@@ -241,6 +253,11 @@ def escalate_complaint(
         )
 
     complaint.status = "NEEDS_REVIEW"
+    disputes.log(db, "CUSTOMER", complaint.id, complaint.booking_id, "CUSTOMER", "STATUS",
+                 "RESPONDED", "NEEDS_REVIEW", "The customer asked GigEzee to decide",
+                 actor_user_id=complaint.customer_id)
+    disputes.mark_disputed(db, complaint.booking_id, "Customer escalated a complaint to GigEzee",
+                           actor_user_id=complaint.customer_id, actor_role="CUSTOMER")
     db.commit()
 
     return complaint_response(complaint)
@@ -309,6 +326,12 @@ def respond_to_complaint(
         if detail and detail.source == "PHONE"
         else "RESPONDED"
     )
+    disputes.log(db, "CUSTOMER", complaint.id, complaint.booking_id, "PARTNER", "REPLIED",
+                 "OPEN", complaint.status, complaint.partner_response)
+
+    if complaint.status == "NEEDS_REVIEW":
+        disputes.mark_disputed(db, complaint.booking_id, "Phone complaint waiting for a GigEzee decision")
+
     db.commit()
 
     return complaint_response(complaint)
@@ -387,7 +410,7 @@ def admin_me(
         "is_admin": role is not None,
         "role": role,
         "role_label": ROLE_LABELS.get(role),
-        "permissions": sorted(ROLE_PERMISSIONS.get(role, ())),
+        "permissions": sorted(effective_permissions(role)),
     }
 
 
@@ -667,6 +690,13 @@ def decide_complaint(
             complaint_id=complaint.id,
             severity=data.severity
         )
+
+    disputes.log(db, "CUSTOMER", complaint.id, complaint.booking_id, "ADMIN", "RESOLVED",
+                 None, complaint.status, complaint.admin_note, actor_email=(admin.email or "").lower(),
+                 actor_user_id=admin.id)
+    disputes.clear_dispute(db, complaint.booking_id, f"Complaint {complaint.status.lower()} by GigEzee",
+                           source="ADMIN", actor_email=(admin.email or "").lower(), actor_user_id=admin.id,
+                           actor_role="ADMIN")
 
     audit.record(
         db, admin, "complaint.decide", "complaint", complaint.id,

@@ -9,6 +9,7 @@ import {
   PermissionNote, PersonCell, SearchInput, Select, StatTile, Textarea, useToast
 } from '../ui';
 import { count, dayLabel, percent, timeAgo } from '../format';
+import { DeliveriesPanel } from './portalPanels';
 
 const SendForm = ({ onSent }) => {
   const toast = useToast();
@@ -124,12 +125,14 @@ export default function Notifications({ section }) {
       <PageHeader
         number={section.number}
         title={section.title}
-        description="Every notification sent to a bell list in the apps, whether it was read, and sending new ones."
+        description="Every notification sent to a bell list in the apps, whether it was read, every SMS and email delivery, and sending new ones."
       />
 
-      <Notice tone="info" className="mb-4" title="In-app notifications only">
-        These show in each user&apos;s bell list in the app. GigEzee has no push service (Firebase Cloud Messaging) yet, so nothing reaches a phone while the app is closed.
+      <Notice tone="info" className="mb-4" title="In-app, SMS and email">
+        In-app notifications show in each user&apos;s bell list. Arrival and completion codes, payments, refunds, payouts and complaint updates also go by SMS and email when a provider is set (Platform Settings). There is no push service (Firebase Cloud Messaging) yet, so nothing appears on a phone while the app is closed.
       </Notice>
+
+      <div className="mb-4"><DeliveriesPanel /></div>
 
       <Loaded resource={resource}>
         {(data) => {

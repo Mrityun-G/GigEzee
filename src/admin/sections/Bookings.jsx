@@ -6,7 +6,12 @@ import {
   Badge, Card, Chip, DataTable, Field, FilterRow, Input, Loaded, PageHeader, Pagination, PersonCell,
   SearchInput, Select, StatusBadge
 } from '../ui';
-import { bookingStatus, count, dateTime, paymentStatus, rupees, shortId } from '../format';
+import { bookingStatus, count, dateTime, lifecycleStatus, paymentStatus, rupees, shortId } from '../format';
+
+const LIFECYCLE_ORDER = [
+  'PENDING', 'PARTNER_ACCEPTED', 'PARTNER_ARRIVED', 'IN_PROGRESS', 'COMPLETION_REQUESTED', 'COMPLETED',
+  'DISPUTED', 'REFUNDED', 'CANCELLED', 'PARTNER_REJECTED', 'EXPIRED'
+];
 
 const STATUS_ORDER = ['PENDING', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'DECLINED', 'EXPIRED'];
 
@@ -23,6 +28,7 @@ export default function Bookings({ section }) {
     service_id: route.query.service_id || '',
     partner_id: route.query.partner_id || '',
     user_id: route.query.user_id || '',
+    lifecycle: route.query.lifecycle || '',
     from: '',
     to: ''
   });
@@ -31,10 +37,11 @@ export default function Bookings({ section }) {
   const resource = useResource('/admin/bookings', {
     q, status: filters.status, payment_status: filters.payment_status, payment_method: filters.payment_method,
     source: filters.source, service_id: filters.service_id, partner_id: filters.partner_id, user_id: filters.user_id,
-    from: filters.from, to: filters.to, page: filters.page, page_size: 25
+    lifecycle: filters.lifecycle, from: filters.from, to: filters.to, page: filters.page, page_size: 25
   });
 
   const statuses = resource.data?.counts?.statuses || {};
+  const lifecycles = resource.data?.counts?.lifecycle || {};
   const total = Object.values(statuses).reduce((sum, value) => sum + value, 0);
   const known = [...STATUS_ORDER, ...Object.keys(statuses).filter((status) => !STATUS_ORDER.includes(status))];
 
@@ -43,8 +50,17 @@ export default function Bookings({ section }) {
       <PageHeader
         number={section.number}
         title={section.title}
-        description="Every booking from request to payment: who booked, which partner took it, where it is now and what was paid. Open one for its full timeline, bill split, payout, chat, photos and complaint."
+        description="Every booking from request to payment: who booked, which partner took it, where it is now and what was paid. Open one for its full timeline, verification codes, evidence, bill split, payout and complaint, and to change its status with a reason."
       />
+
+      <FilterRow>
+        <Chip active={!filters.lifecycle} onClick={() => setFilter('lifecycle', '')}>Any stage</Chip>
+        {LIFECYCLE_ORDER.filter((status) => lifecycles[status]).map((status) => (
+          <Chip key={status} active={filters.lifecycle === status} count={lifecycles[status]} onClick={() => setFilter('lifecycle', status)}>
+            {lifecycleStatus(status).label}
+          </Chip>
+        ))}
+      </FilterRow>
 
       <FilterRow>
         <Chip active={!filters.status} count={total} onClick={() => setFilter('status', '')}>All</Chip>
@@ -113,7 +129,10 @@ export default function Bookings({ section }) {
                   {
                     key: 'status', header: 'Status', render: (row) => (
                       <div className="flex flex-col gap-1 items-start">
-                        <StatusBadge value={row.status} table={bookingStatus} />
+                        {row.lifecycle_status
+                          ? <StatusBadge value={row.lifecycle_status} table={lifecycleStatus} />
+                          : <StatusBadge value={row.status} table={bookingStatus} />}
+                        {row.verification_mode === 'SERVER' && <span className="text-[11px] text-slate-500">Server codes</span>}
                         {row.step_label && row.step_label !== bookingStatus(row.status).label && (
                           <span className="text-xs text-slate-500">{row.status === 'CANCELLED' ? `At: ${row.step_label}` : row.step_label}</span>
                         )}

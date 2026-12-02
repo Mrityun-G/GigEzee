@@ -211,3 +211,99 @@ export const deviceName = (agent) => {
   if (/safari/i.test(agent)) return 'Safari';
   return agent.slice(0, 40);
 };
+
+// ---------------------------------------------------------------------------
+// Marketplace records
+// ---------------------------------------------------------------------------
+
+export const lifecycleStatus = pick({
+  PENDING: { label: 'Pending · partner assigned', tone: 'warning' },
+  PARTNER_ACCEPTED: { label: 'Partner accepted', tone: 'info' },
+  PARTNER_REJECTED: { label: 'Partner rejected', tone: 'neutral' },
+  EXPIRED: { label: 'Expired', tone: 'neutral' },
+  PARTNER_ARRIVED: { label: 'Partner arrived', tone: 'info' },
+  IN_PROGRESS: { label: 'Service in progress', tone: 'info' },
+  COMPLETION_REQUESTED: { label: 'Completion requested', tone: 'warning' },
+  COMPLETED: { label: 'Completed', tone: 'good' },
+  CANCELLED: { label: 'Cancelled', tone: 'neutral' },
+  DISPUTED: { label: 'Disputed', tone: 'critical' },
+  REFUNDED: { label: 'Refunded', tone: 'serious' }
+});
+
+export const transactionStatus = pick({
+  CREATED: { label: 'Started', tone: 'neutral' },
+  AUTHORIZED: { label: 'Authorised', tone: 'warning' },
+  CAPTURED: { label: 'Captured', tone: 'good' },
+  FAILED: { label: 'Failed', tone: 'critical' }
+});
+
+export const refundStatus = pick({
+  REQUESTED: { label: 'Waiting for approval', tone: 'warning' },
+  PROCESSING: { label: 'Processing', tone: 'info' },
+  PROCESSED: { label: 'Refunded', tone: 'good' },
+  FAILED: { label: 'Failed', tone: 'critical' },
+  REJECTED: { label: 'Rejected', tone: 'neutral' },
+  NONE: { label: 'None', tone: 'neutral' },
+  PARTIAL: { label: 'Part refunded', tone: 'serious' },
+  FULL: { label: 'Fully refunded', tone: 'serious' }
+});
+
+export const evidenceStatus = pick({
+  NONE: { label: 'No evidence', tone: 'neutral' },
+  PENDING_REVIEW: { label: 'Waiting for review', tone: 'warning' },
+  APPROVED: { label: 'Approved', tone: 'good' },
+  REJECTED: { label: 'Rejected', tone: 'critical' },
+  MORE_REQUESTED: { label: 'More requested', tone: 'serious' },
+  FLAGGED: { label: 'Flagged as suspicious', tone: 'critical' }
+});
+
+export const otpOutcome = pick({
+  ISSUED: { label: 'Code sent', tone: 'info' },
+  SUCCESS: { label: 'Verified', tone: 'good' },
+  WRONG_CODE: { label: 'Wrong code', tone: 'serious' },
+  EXPIRED: { label: 'Expired code', tone: 'warning' },
+  LOCKED: { label: 'Locked', tone: 'critical' },
+  NO_ACTIVE_CODE: { label: 'No code sent', tone: 'neutral' },
+  RATE_LIMITED: { label: 'Too many codes', tone: 'critical' },
+  NOT_ALLOWED: { label: 'Not allowed', tone: 'neutral' },
+  OVERRIDE: { label: 'Staff override', tone: 'brand' }
+});
+
+export const stageState = pick({
+  NOT_STARTED: { label: 'Not started', tone: 'neutral' },
+  CODE_SENT: { label: 'Code sent', tone: 'info' },
+  VERIFIED: { label: 'Verified by code', tone: 'good' },
+  OVERRIDDEN: { label: 'Staff override', tone: 'brand' },
+  LOCKED: { label: 'Locked', tone: 'critical' }
+});
+
+export const disputeStatus = pick({
+  OPEN: { label: 'Open', tone: 'warning' },
+  RESPONDED: { label: 'Partner replied', tone: 'info' },
+  NEEDS_REVIEW: { label: 'Needs a decision', tone: 'critical' },
+  INVESTIGATING: { label: 'Investigating', tone: 'serious' },
+  ESCALATED: { label: 'Escalated', tone: 'serious' },
+  RESOLVED: { label: 'Resolved', tone: 'good' },
+  UPHELD: { label: 'Upheld', tone: 'good' },
+  DISMISSED: { label: 'Dismissed', tone: 'neutral' }
+});
+
+export const priorityTone = pick({
+  URGENT: { label: 'Urgent', tone: 'critical' },
+  HIGH: { label: 'High', tone: 'serious' },
+  NORMAL: { label: 'Normal', tone: 'neutral' },
+  LOW: { label: 'Low', tone: 'neutral' }
+});
+
+export const verificationStage = pick({
+  REGISTERED: { label: 'Registered', tone: 'neutral' },
+  DOCUMENTS_SUBMITTED: { label: 'Documents submitted', tone: 'warning' },
+  UNDER_REVIEW: { label: 'Under review', tone: 'info' },
+  VERIFIED: { label: 'Verified', tone: 'good' },
+  REJECTED: { label: 'Rejected', tone: 'critical' }
+});
+
+export const accountStatus = pick({
+  ACTIVE: { label: 'Active', tone: 'good' },
+  SUSPENDED: { label: 'Suspended', tone: 'critical' }
+});

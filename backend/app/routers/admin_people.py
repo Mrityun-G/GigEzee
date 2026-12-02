@@ -62,6 +62,11 @@ def sign_in_fields(user: User) -> dict:
         "sign_in_label": provider_label(provider),
         "last_sign_in_at": iso(user.last_sign_in_at),
         "kind": kind,
+        # Shown wherever an account is, so staff see a suspension at once
+        "account_status": getattr(user, "account_status", None) or "ACTIVE",
+        "suspended_at": iso(getattr(user, "suspended_at", None)),
+        "suspension_reason": getattr(user, "suspension_reason", None),
+        "suspended_by": getattr(user, "suspended_by", None),
     }
 
 

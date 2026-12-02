@@ -368,11 +368,117 @@ with Session() as db:
                          summary="Marked ₹1,200.00 paid (UTR 300112233445)", created_at=now - timedelta(hours=20), ip_address="49.37.10.2"))
     db.commit()
 
+# ---------- marketplace records: lifecycle, money, evidence, codes ----------
+from app import evidence_store, lifecycle as lifecycle_mod, ledger as ledger_mod
+from app.models.dispute import DisputeHistory, PartnerComplaint
+from app.models.evidence import EvidenceBlob, ServiceEvidence
+from app.models.finance import PaymentTransaction, Refund
+from app.models.verification import BookingServiceReport, BookingVerification, VerificationAttempt
+from app.routers.admin_finance import backfill
+
+evidence_store.USE_SUPABASE = False
+lifecycle_mod.write_live_order = lambda order_id, fields: True
+
+with Session() as db:
+    for booking in db.query(Booking).all():
+        lifecycle_mod.refresh(db, booking, None, "SYNC", reason="Demo history")
+    db.flush()
+
+    backfill(db, dry_run=False)
+
+    done = (
+        db.query(Booking, BookingDetail)
+        .join(BookingDetail, BookingDetail.booking_id == Booking.id)
+        .filter(Booking.status == "COMPLETED")
+        .order_by(Booking.created_at.desc())
+        .limit(6)
+        .all()
+    )
+
+    for index, (booking, detail) in enumerate(done):
+        detail.verification_mode = "SERVER"
+        report = lifecycle_mod.report_for(db, booking.id)
+        start = booking.booking_time or now
+        report.problem_description = rng.choice(["Kitchen tap drips all night", "Fan makes a grinding noise", "No power in the bedroom sockets"])
+        report.inspection_notes = rng.choice(["Washer worn out", "Bearing dry, blade loose", "Tripped MCB and a burnt socket"])
+        report.completion_notes = rng.choice(["Replaced washer, tested for 10 min", "Greased bearing, tightened blade", "Replaced socket, reset MCB"])
+        report.arrival_requested_at = start
+        report.arrival_verified_at = start + timedelta(minutes=2)
+        report.arrival_verified_by = booking.partner_id
+        report.started_at = start + timedelta(minutes=10)
+        report.completion_requested_at = start + timedelta(minutes=70)
+        report.completion_verified_at = start + timedelta(minutes=74)
+        report.customer_confirmed_at = report.completion_verified_at
+        report.evidence_status = ["PENDING_REVIEW", "APPROVED", "FLAGGED", "PENDING_REVIEW", "MORE_REQUESTED", "APPROVED"][index]
+        report.under_investigation = index == 2
+        if index == 2:
+            report.investigation_reason = "After photo looks like a stock image"
+            report.investigation_opened_by = OWNER_EMAIL
+            report.investigation_opened_at = now - timedelta(hours=3)
+
+        for stage, offset in (("ARRIVAL", 0), ("COMPLETION", 70)):
+            code = BookingVerification(booking_id=booking.id, stage=stage, code_hash="0" * 64, salt="0" * 32,
+                                       status="VERIFIED", issued_by_role="PARTNER", delivery=["sms"],
+                                       attempts=1 if index % 2 else 0, max_attempts=5,
+                                       expires_at=start + timedelta(minutes=offset + 10),
+                                       verified_at=start + timedelta(minutes=offset + 3),
+                                       created_at=start + timedelta(minutes=offset))
+            db.add(code)
+            db.flush()
+            outcomes = ["ISSUED"] + (["WRONG_CODE"] if index % 2 else []) + ["SUCCESS"]
+            for step, outcome in enumerate(outcomes):
+                db.add(VerificationAttempt(booking_id=booking.id, verification_id=code.id, stage=stage,
+                                           action="ISSUE" if outcome == "ISSUED" else "VERIFY", outcome=outcome,
+                                           actor_role="PARTNER", ip_address="49.37.10.%d" % (10 + index),
+                                           created_at=start + timedelta(minutes=offset + step)))
+
+        colours = {"BEFORE": (200, 80, 60), "DURING": (230, 170, 40), "AFTER": (60, 160, 90)}
+        for stage, categories in (("BEFORE", ["PROBLEM", "AFFECTED_AREA"]), ("DURING", ["REPAIR_PROCESS"]), ("AFTER", ["FINAL_RESULT"])):
+            for category in categories:
+                data = png(colours[stage], 96)
+                evidence = ServiceEvidence(
+                    booking_id=booking.id, customer_id=booking.user_id, partner_id=booking.partner_id,
+                    uploaded_by_user_id=booking.user_id, uploader_role="PARTNER", stage=stage, category=category,
+                    storage_backend="DATABASE", storage_path=f"{booking.id}/{stage.lower()}/{uuid.uuid4()}.png",
+                    file_type="IMAGE", content_type="image/png", size_bytes=len(data),
+                    sha256=evidence_store.sha256(data), notes=f"{category.replace('_', ' ').title()}",
+                    latitude=13.08 + rng.random() / 100, longitude=80.21 + rng.random() / 100,
+                    status="FLAGGED" if index == 2 and stage == "AFTER" else report.evidence_status if report.evidence_status != "MORE_REQUESTED" else "PENDING_REVIEW",
+                    retain_until=now + timedelta(days=365), created_at=start + timedelta(minutes=5 if stage == "BEFORE" else 40 if stage == "DURING" else 68),
+                )
+                db.add(evidence)
+                db.flush()
+                db.add(EvidenceBlob(evidence_id=evidence.id, data=data))
+
+    failed_booking = done[0][0] if done else None
+    if failed_booking:
+        db.add(PaymentTransaction(transaction_ref="GZP-DEMO-FAIL", booking_id=failed_booking.id, customer_id=failed_booking.user_id,
+                                  partner_id=failed_booking.partner_id, channel="ONLINE", payment_method="card",
+                                  razorpay_order_id="order_demofail", razorpay_payment_id="pay_demofail", status="FAILED",
+                                  total_amount=499, failure_code="BAD_REQUEST_ERROR", failure_reason="Card declined by the bank",
+                                  failed_at=now - timedelta(hours=6), created_at=now - timedelta(hours=6), recorded_via="WEBHOOK"))
+        db.add(Refund(refund_ref="GZR-DEMO-0001", booking_id=done[1][0].id, amount=150, recover_from_partner=100,
+                      reason="Tap still drips; partial refund agreed", method="RAZORPAY",
+                      razorpay_payment_id=done[1][1].razorpay_payment_id, status="REQUESTED",
+                      requested_by="support@gigezee.in", created_at=now - timedelta(hours=2)))
+        lifecycle_mod.set_status(db, done[2][0], done[2][1], "DISPUTED", "ADMIN", actor_email=OWNER_EMAIL,
+                                 reason="Customer says the work wasn't done")
+        pc = PartnerComplaint(booking_id=done[3][0].id, partner_id=done[3][0].partner_id, customer_id=done[3][0].user_id,
+                              category="CUSTOMER_MISCONDUCT", description="Customer refused to let me test the repair and was abusive.",
+                              status="OPEN", priority="HIGH", created_at=now - timedelta(hours=5))
+        db.add(pc)
+        db.flush()
+        db.add(DisputeHistory(complaint_kind="PARTNER", complaint_id=pc.id, booking_id=pc.booking_id, actor_type="PARTNER",
+                              action="CREATED", to_status="OPEN", note=pc.description, created_at=pc.created_at))
+
+    db.commit()
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.routers import (
-    admin_core, admin_insight, admin_money, admin_ops, admin_people, app_config as config_r,
-    diagnosis as diagnosis_r, emergency as emergency_r, escalations as esc_r, partner as partner_r,
+    admin_core, admin_dashboard, admin_disputes, admin_evidence, admin_finance, admin_insight, admin_jobs,
+    admin_money, admin_ops, admin_people, app_config as config_r, diagnosis as diagnosis_r,
+    emergency as emergency_r, escalations as esc_r, jobs as jobs_r, partner as partner_r,
     payouts as payouts_r, photo as photo_r, service as service_r,
 )
 
@@ -380,7 +486,8 @@ api = FastAPI(title="GigEzee admin demo")
 api.add_middleware(CORSMiddleware, allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
                    allow_methods=["*"], allow_headers=["*"], expose_headers=["Content-Disposition", "X-Report-Rows"])
 
-for router in (admin_core, admin_people, admin_ops, admin_money, admin_insight, esc_r, payouts_r,
+for router in (admin_core, admin_people, admin_ops, admin_money, admin_insight, admin_jobs, admin_evidence,
+               admin_finance, admin_disputes, admin_dashboard, jobs_r, esc_r, payouts_r,
                config_r, service_r, emergency_r, partner_r, photo_r, diagnosis_r):
     api.include_router(router.router)
 

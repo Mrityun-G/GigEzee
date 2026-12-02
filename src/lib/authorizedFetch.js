@@ -22,6 +22,33 @@ if (import.meta.env.PROD && /\/\/(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2
 // address, which otherwise hangs for as long as the phone allows.
 const DEFAULT_TIMEOUT_MS = 90000;
 
+// Staff using the in-app staff screen need an admin session as well as
+// their sign-in (see backend/app/admin_sessions.py). It is started on the
+// first admin call that asks for it and kept for this tab only.
+const STAFF_SESSION_KEY = 'gigezee-staff-session';
+const SESSION_ENDED = ['admin_session_required', 'admin_session_expired'];
+
+const isAdminPath = (path) =>
+  /^\/(admin|payouts\/admin)(\/|$)/.test(path.startsWith('http') ? new URL(path).pathname : path);
+
+const staffSession = {
+  get: () => {
+    try {
+      return window.sessionStorage.getItem(STAFF_SESSION_KEY);
+    } catch {
+      return null;
+    }
+  },
+  set: (token) => {
+    try {
+      if (token) window.sessionStorage.setItem(STAFF_SESSION_KEY, token);
+      else window.sessionStorage.removeItem(STAFF_SESSION_KEY);
+    } catch {
+      // No storage: a new session is started when needed
+    }
+  }
+};
+
 // Calls the backend as the signed-in user: it sends their Firebase ID
 // token, which the backend checks before showing or changing their data.
 // Returns the JSON body, or throws with the backend's message.
@@ -37,7 +64,8 @@ export const authorizedFetch = async (path, options = {}) => {
 
   const token = await user.getIdToken();
 
-  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal, ...rest } = options;
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, signal, retried = false, ...rest } = options;
+  const adminCall = isAdminPath(path);
 
   const isFormData =
     typeof FormData !== 'undefined' && rest.body instanceof FormData;
@@ -67,6 +95,7 @@ export const authorizedFetch = async (path, options = {}) => {
         headers: {
           ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
           Authorization: `Bearer ${token}`,
+          ...(adminCall && staffSession.get() ? { 'X-Admin-Session': staffSession.get() } : {}),
           ...(options.headers || {})
         }
       }
@@ -89,13 +118,24 @@ export const authorizedFetch = async (path, options = {}) => {
   const body = await response.json().catch(() => null);
 
   if (!response.ok) {
-    // FastAPI validation errors arrive as a list
-    const detail = Array.isArray(body?.detail)
-      ? body.detail.map((item) => String(item.msg).replace(/^Value error, /, '')).join(' · ')
-      : body?.detail;
+    // FastAPI validation errors arrive as a list; some errors carry a code
+    const raw = body?.detail;
+    const code = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw.code : undefined;
+    const detail = Array.isArray(raw)
+      ? raw.map((item) => String(item.msg).replace(/^Value error, /, '')).join(' · ')
+      : code ? raw.message : raw;
+
+    // A staff call without a live admin session: start one, then retry once
+    if (response.status === 401 && adminCall && SESSION_ENDED.includes(code) && !retried) {
+      staffSession.set(null);
+      const profile = await authorizedFetch('/admin/session', { method: 'POST', retried: true });
+      staffSession.set(profile?.session_token);
+      return authorizedFetch(path, { ...options, retried: true });
+    }
 
     const error = new Error(detail || `Request failed (${response.status})`);
     error.status = response.status;
+    error.code = code;
 
     throw error;
   }

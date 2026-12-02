@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.app_config import (
     CONTENT, SETTINGS, content, save_value, setting, text_setting
 )
-from app import audit
+from app import audit, lifecycle, messaging
 from app.authz import require_permission
 from app.config import IVR_PHONE_NUMBER
 from app.database import get_db
@@ -38,6 +38,13 @@ def public_config():
         "gst_charged_percent": gst_in_force()[0],
         # The number customers without a smartphone call to book
         "phone_booking_number": IVR_PHONE_NUMBER,
+        # New bookings use backend-issued arrival and completion codes when
+        # this server can update the live orders (app/otp.py)
+        "server_otp": lifecycle.live_orders_available(),
+        "otp_expiry_minutes": setting("otp_expiry_minutes"),
+        "evidence_min_before": setting("evidence_min_before"),
+        "evidence_min_after": setting("evidence_min_after"),
+        "sms_codes": messaging.sms_on(),
     }
 
 

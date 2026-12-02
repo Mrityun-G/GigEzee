@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.auth import current_firebase_uid
 from app.config import (
@@ -25,8 +25,10 @@ from app.models.service import Service
 from app.models.user import User
 from app.app_config import setting
 from app.razorpay_client import razorpay_request, to_paise
-from app import audit
+from app import audit, ledger, messaging
 from app.authz import require_permission
+from app.models.finance import REFUND_PROCESSED, Refund
+from app.models.verification import BookingServiceReport
 
 
 # =========================================================
@@ -525,6 +527,7 @@ def withdrawable_jobs(db: Session, partner_id: UUID, lock: bool = False):
         db.query(BookingDetail, BookingPayout)
         .join(Booking, Booking.id == BookingDetail.booking_id)
         .outerjoin(BookingPayout, BookingPayout.booking_id == Booking.id)
+        .outerjoin(BookingServiceReport, BookingServiceReport.booking_id == Booking.id)
         .filter(
             Booking.partner_id == partner_id,
             BookingDetail.payment_status == "PAID",
@@ -534,7 +537,11 @@ def withdrawable_jobs(db: Session, partner_id: UUID, lock: bool = False):
             (BookingPayout.booking_id.is_(None))
             | (BookingPayout.status.in_(
                 [WAITING_FOR_ACCOUNT, FAILED, CASH_COLLECTED]
-            ))
+            )),
+            # Held while GigEzee staff investigate the job
+            (BookingServiceReport.booking_id.is_(None))
+            | (BookingServiceReport.under_investigation.is_(False))
+            | (BookingServiceReport.under_investigation.is_(None))
         )
     )
 
@@ -552,7 +559,32 @@ def withdrawable_jobs(db: Session, partner_id: UUID, lock: bool = False):
         else:
             balance += share
 
+    # Refunds that GigEzee recovers from the partner come off the balance
+    balance -= sum(float(refund.recover_from_partner or 0) for refund in pending_recoveries(db, partner_id))
+
     return rows, round(balance, 2)
+
+
+def pending_recoveries(db: Session, partner_id: UUID) -> list:
+    """Processed refunds whose partner recovery no withdrawal has taken yet."""
+    return (
+        db.query(Refund)
+        .join(Booking, Booking.id == Refund.booking_id)
+        .filter(
+            Booking.partner_id == partner_id,
+            Refund.status == REFUND_PROCESSED,
+            Refund.recover_from_partner > 0,
+            Refund.recovery_withdrawal_id.is_(None),
+        )
+        .all()
+    )
+
+
+def linked_recoveries(db: Session, withdrawal_id: UUID) -> float:
+    return sum(
+        float(refund.recover_from_partner or 0)
+        for refund in db.query(Refund).filter(Refund.recovery_withdrawal_id == withdrawal_id)
+    )
 
 
 def withdrawal_response(withdrawal: PartnerWithdrawal) -> dict:
@@ -573,10 +605,31 @@ def withdrawal_response(withdrawal: PartnerWithdrawal) -> dict:
 
 
 def close_withdrawal(withdrawal: PartnerWithdrawal, status: str):
+    previous = withdrawal.status
     withdrawal.status = status
     withdrawal.decided_at = datetime.utcnow()
     # Only needed while it's being paid
     withdrawal.account_number = None
+
+    db = object_session(withdrawal)
+
+    if db is None:
+        return
+
+    # The ledger and the partner hear about money that actually moved
+    if status == PAID and previous != PAID:
+        ledger.post_payout(db, withdrawal, withdrawal.utr)
+        partner = db.get(Partner, withdrawal.partner_id)
+        user = db.get(User, partner.user_id) if partner else None
+        params = {"amount": f"{float(withdrawal.amount or 0):,.2f}", "ref": withdrawal.utr or str(withdrawal.id)[:8]}
+        messaging.notify(
+            db, user, "partner", "Payout sent",
+            f"₹{params['amount']} has been paid to your account.",
+            screen="partner", tab="earnings",
+            sms=("payout_paid", params), email=("payout_paid", params),
+        )
+    elif previous == PAID and status != PAID:
+        ledger.post_payout_reversal(db, withdrawal, withdrawal.rejection_reason or status.lower())
 
 
 def give_back_jobs(db: Session, withdrawal: PartnerWithdrawal):
@@ -587,6 +640,12 @@ def give_back_jobs(db: Session, withdrawal: PartnerWithdrawal):
         {BookingPayout.withdrawal_id: None},
         synchronize_session=False
     )
+    db.query(Refund).filter(
+        Refund.recovery_withdrawal_id == withdrawal.id
+    ).update(
+        {Refund.recovery_withdrawal_id: None},
+        synchronize_session=False
+    )
 
 
 def apply_payout(db: Session, withdrawal: PartnerWithdrawal, payout: dict):
@@ -594,8 +653,8 @@ def apply_payout(db: Session, withdrawal: PartnerWithdrawal, payout: dict):
     status = payout.get("status")
 
     if status == "processed":
+        withdrawal.utr = payout.get("utr") or withdrawal.utr
         close_withdrawal(withdrawal, PAID)
-        withdrawal.utr = payout.get("utr")
     elif status in PAYOUT_FAILED_STATES:
         details = payout.get("status_details") or {}
         close_withdrawal(withdrawal, FAILED)
@@ -722,7 +781,7 @@ def send_route_withdrawal(
         (detail.amount_paid or 0.0) - partner_share(detail)
         for detail, payout in jobs
         if payout.status == CASH_COLLECTED
-    )
+    ) + linked_recoveries(db, withdrawal.id)
     sent = 0.0
     failed = []
 
@@ -1072,11 +1131,19 @@ def request_withdrawal(
             status=PROCESSING if RAZORPAYX_ACCOUNT_NUMBER else REQUESTED,
         )
 
+    # With approval on, nothing is paid until a finance admin approves it
+    if setting("payout_approval_required") >= 1:
+        withdrawal.status = REQUESTED
+
     withdrawal.partner_id = partner.id
     withdrawal.amount = available
     withdrawal.method = method
     db.add(withdrawal)
     db.flush()
+
+    # Recoveries counted in this balance are now taken
+    for refund in pending_recoveries(db, partner.id):
+        refund.recovery_withdrawal_id = withdrawal.id
 
     # Link every job the balance came from, so none is paid twice
     for detail, payout in rows:
@@ -1179,14 +1246,58 @@ def mark_withdrawal_paid(
 ):
     withdrawal = pending_withdrawal(db, withdrawal_id)
 
-    close_withdrawal(withdrawal, PAID)
     withdrawal.utr = data.utr.strip().upper()
+    close_withdrawal(withdrawal, PAID)
     audit.record(
         db, admin, "withdrawal.paid", "withdrawal", withdrawal.id,
         f"Marked ₹{withdrawal.amount:,.2f} paid (UTR {withdrawal.utr})",
         {"partner_id": withdrawal.partner_id, "amount": withdrawal.amount, "utr": withdrawal.utr}
     )
     db.commit()
+
+    return withdrawal_response(withdrawal)
+
+
+@router.post("/admin/withdrawals/{withdrawal_id}/approve")
+def approve_withdrawal(
+    withdrawal_id: UUID,
+    admin: User = Depends(require_permission("finance")),
+    db: Session = Depends(get_db)
+):
+    """
+    Send a withdrawal that waited for approval (payout_approval_required)
+    through Route or RazorpayX. Without either, staff pay it by hand and
+    mark it paid instead.
+    """
+    withdrawal = pending_withdrawal(db, withdrawal_id)
+    account = db.get(PartnerPayoutAccount, withdrawal.partner_id)
+    automatic = (
+        (withdrawal.method == "ROUTE" and route_ready(account))
+        or (withdrawal.method in ("UPI", "BANK") and RAZORPAYX_ACCOUNT_NUMBER)
+    )
+
+    if not automatic:
+        raise HTTPException(
+            status_code=409,
+            detail="This one can't be paid automatically. Pay it by hand, then mark it paid with the UTR."
+        )
+
+    withdrawal.status = PROCESSING
+    audit.record(
+        db, admin, "withdrawal.approve", "withdrawal", withdrawal.id,
+        f"Approved ₹{withdrawal.amount:,.2f} ({withdrawal.method}) for payout",
+        {"partner_id": withdrawal.partner_id, "amount": withdrawal.amount, "method": withdrawal.method}
+    )
+    db.commit()
+
+    if withdrawal.method == "ROUTE":
+        send_route_withdrawal(db, withdrawal, account)
+    else:
+        user = (
+            db.query(User).join(Partner, Partner.user_id == User.id)
+            .filter(Partner.id == withdrawal.partner_id).first()
+        )
+        send_payout(db, withdrawal, user)
 
     return withdrawal_response(withdrawal)
 

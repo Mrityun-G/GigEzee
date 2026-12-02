@@ -190,6 +190,8 @@ def booking_row(booking, detail, service, customer, partner_user) -> dict:
         "amount_paid": money(detail.amount_paid) if detail else 0.0,
         "paid_at": iso(detail.paid_at) if detail else None,
         "source": (detail.source if detail else None) or "APP",
+        "lifecycle_status": detail.lifecycle_status if detail else None,
+        "verification_mode": (detail.verification_mode if detail else None) or "APP",
     }
 
 
@@ -203,6 +205,7 @@ def list_bookings(
     service_id: Optional[UUID] = None,
     partner_id: Optional[UUID] = None,
     user_id: Optional[UUID] = None,
+    lifecycle: Optional[str] = None,
     date_from: Optional[str] = Query(None, alias="from"),
     date_to: Optional[str] = Query(None, alias="to"),
     pages: tuple = Depends(paging),
@@ -214,6 +217,9 @@ def list_bookings(
 
     if status:
         query = query.filter(Booking.status == status)
+
+    if lifecycle:
+        query = query.filter(BookingDetail.lifecycle_status == lifecycle.upper())
 
     if payment_status == "PAID":
         query = query.filter(BookingDetail.payment_status == "PAID")
@@ -266,11 +272,16 @@ def list_bookings(
     rows, total = paginate(query.order_by(Booking.created_at.desc()), page, page_size)
 
     statuses = dict(db.query(Booking.status, func.count(Booking.id)).group_by(Booking.status).all())
+    lifecycles = {
+        key: value for key, value in
+        db.query(BookingDetail.lifecycle_status, func.count(BookingDetail.booking_id))
+        .group_by(BookingDetail.lifecycle_status).all() if key
+    }
 
     return page_of(
         [booking_row(*row) for row in rows],
         total, page, page_size,
-        counts={"statuses": statuses},
+        counts={"statuses": statuses, "lifecycle": lifecycles},
     )
 
 

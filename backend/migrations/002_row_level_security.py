@@ -57,6 +57,21 @@ TABLES = (
     "admin_staff",
     "admin_audit_log",
     "user_sign_ins",
+    # Marketplace upgrade (also closed by migrations/003_marketplace.sql)
+    "admin_sessions",
+    "booking_verifications",
+    "verification_attempts",
+    "booking_service_reports",
+    "booking_status_history",
+    "service_evidence",
+    "evidence_blobs",
+    "payments",
+    "payment_webhook_events",
+    "refunds",
+    "financial_ledger",
+    "partner_complaints",
+    "dispute_history",
+    "notification_deliveries",
 )
 
 # The roles Supabase hands out to browsers. `service_role` is left alone:

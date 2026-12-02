@@ -36,3 +36,8 @@ backend/db_backups/
 # Android build output
 apks/
 android/local.properties
+
+# Admin portal build output
+admin-portal/dist/
+# Firebase emulator logs (npm run test:rules)
+*-debug.log

@@ -8,7 +8,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node tests/run-all.mjs",
-    "apk": "node tools/build-apks.mjs"
+    "apk": "node tools/build-apks.mjs",
+    "build:admin": "vite build --config vite.admin.config.js",
+    "dev:admin": "vite --config vite.admin.config.js",
+    "test:rules": "npx -y firebase-tools@13 emulators:exec --only database,auth --project demo-gigezee \"node firebase/rules.test.cjs\""
   },
   "dependencies": {
     "@capacitor/android": "^8.5.2",

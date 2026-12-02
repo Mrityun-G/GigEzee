@@ -1,32 +1,53 @@
 import { lazy } from 'react';
 import {
-  Activity, BadgeCheck, Bell, CalendarCheck, Database, FileDown, Gift, IndianRupee, KeyRound,
-  LayoutDashboard, LifeBuoy, MapPin, Settings, ShieldCheck, Siren, Sparkles, Users, Wrench
+  Activity, BadgeCheck, Bell, BookOpenCheck, CalendarCheck, Camera, ClipboardCheck, Database,
+  FileDown, FileSearch, Gift, Gauge, IndianRupee, KeyRound, LayoutDashboard, LifeBuoy, MapPin, MessageSquareWarning,
+  ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, Siren, Sparkles, Star, UserCheck, Users, Wallet, Wrench
 } from 'lucide-react';
 
 const section = (load) => lazy(load);
 
-// The dashboard's eighteen sections, in the order of the brief. Each one
-// downloads when it is first opened.
+export const GROUPS = [
+  { id: 'main', title: null },
+  { id: 'more', title: 'More tools' }
+];
+
+// The portal's sections. The first nineteen follow the brief's sidebar
+// order; "More tools" keeps the earlier dashboard's other pages. Each one
+// downloads when it is first opened. `permission` hides a section from a
+// role that can't use it at all; the server checks every request anyway.
 export const SECTIONS = [
-  { id: 'overview', number: '01', title: 'Overview & Analytics', description: 'KPIs, charts, live activity', icon: LayoutDashboard, component: section(() => import('./Overview')) },
-  { id: 'database', number: '02', title: 'Database Explorer', description: 'All Supabase tables, rows and columns', icon: Database, component: section(() => import('./DatabaseExplorer')) },
-  { id: 'users', number: '03', title: 'User Management', description: 'Customers, accounts, profiles and sign-ins', icon: Users, component: section(() => import('./Users')) },
-  { id: 'partners', number: '04', title: 'Partner Management', description: 'Applications, skills, verification', icon: BadgeCheck, component: section(() => import('./Partners')) },
-  { id: 'services', number: '05', title: 'Service Management', description: 'Categories, pricing, service areas', icon: Wrench, component: section(() => import('./Services')) },
-  { id: 'bookings', number: '06', title: 'Booking Management', description: 'Bookings, assignments, job history', icon: CalendarCheck, component: section(() => import('./Bookings')) },
-  { id: 'finance', number: '07', title: 'Financial Management', description: 'Payments, commissions, payouts', icon: IndianRupee, component: section(() => import('./Finance')) },
-  { id: 'trust', number: '08', title: 'Trust & Safety', description: 'Complaints, disputes, verification', icon: ShieldCheck, component: section(() => import('./TrustSafety')) },
-  { id: 'ai', number: '09', title: 'AI Management', description: 'Predictions, models, AI logs', icon: Sparkles, component: section(() => import('./AIManagement')) },
-  { id: 'locations', number: '10', title: 'Location Management', description: 'Addresses, service areas, coverage', icon: MapPin, component: section(() => import('./Locations')) },
-  { id: 'notifications', number: '11', title: 'Notifications', description: 'Delivery and read history', icon: Bell, component: section(() => import('./Notifications')) },
-  { id: 'marketing', number: '12', title: 'Marketing & Rewards', description: 'Growth, loyalty, coupons, referrals', icon: Gift, component: section(() => import('./Marketing')) },
-  { id: 'support', number: '13', title: 'Support Center', description: 'Tickets, customer communications', icon: LifeBuoy, component: section(() => import('./Support')) },
-  { id: 'emergencies', number: '14', title: 'Emergency Management', description: 'Emergency requests and escalation', icon: Siren, component: section(() => import('./Emergencies')) },
-  { id: 'reports', number: '15', title: 'Reports & Exports', description: 'CSV, Excel, PDF reports', icon: FileDown, component: section(() => import('./Reports')) },
-  { id: 'system', number: '16', title: 'System Monitoring', description: 'API health, errors, integrations', icon: Activity, component: section(() => import('./SystemMonitoring')) },
-  { id: 'staff', number: '17', title: 'Admin & Permissions', description: 'Roles, access and audit trails', icon: KeyRound, component: section(() => import('./StaffAccess')) },
-  { id: 'settings', number: '18', title: 'System Settings', description: 'Configuration and integrations', icon: Settings, component: section(() => import('./SystemSettings')) }
+  { id: 'dashboard', group: 'main', number: '01', title: 'Dashboard', description: 'The whole marketplace at a glance', icon: Gauge, component: section(() => import('./Dashboard')) },
+  { id: 'users', group: 'main', number: '02', title: 'Customers', description: 'Customer accounts, bookings, spend and suspensions', icon: Users, component: section(() => import('./Users')) },
+  { id: 'partners', group: 'main', number: '03', title: 'Partners', description: 'Partners, skills, jobs and earnings', icon: BadgeCheck, component: section(() => import('./Partners')) },
+  { id: 'verification', group: 'main', number: '04', title: 'Partner Verification', description: 'Documents submitted, under review, verified', icon: UserCheck, component: section(() => import('./PartnerVerification')) },
+  { id: 'services', group: 'main', number: '05', title: 'Service Categories', description: 'Categories, pricing and service areas', icon: Wrench, component: section(() => import('./Services')) },
+  { id: 'bookings', group: 'main', number: '06', title: 'Bookings', description: 'Every booking and its timeline', icon: CalendarCheck, component: section(() => import('./Bookings')) },
+  { id: 'payments', group: 'main', number: '07', title: 'Payments', description: 'Every payment attempt and its outcome', icon: ReceiptText, component: section(() => import('./Payments')) },
+  { id: 'payouts', group: 'main', number: '08', title: 'Partner Payouts', description: 'Withdrawals to approve, pay or reject', icon: Wallet, component: section(() => import('./PartnerPayouts')) },
+  { id: 'ledger', group: 'main', number: '09', title: 'Financial Ledger', description: 'Double-entry journal of every rupee', icon: BookOpenCheck, component: section(() => import('./Ledger')) },
+  { id: 'otp', group: 'main', number: '10', title: 'OTP Verification Logs', description: 'Arrival and completion code attempts', icon: ClipboardCheck, component: section(() => import('./OtpLogs')) },
+  { id: 'evidence', group: 'main', number: '11', title: 'Service Evidence', description: 'Before, during and after photos and videos', icon: Camera, component: section(() => import('./ServiceEvidence')) },
+  { id: 'disputes', group: 'main', number: '12', title: 'Complaints & Disputes', description: 'Customer and partner complaints', icon: MessageSquareWarning, component: section(() => import('./Disputes')) },
+  { id: 'refunds', group: 'main', number: '13', title: 'Refund Management', description: 'Raise, approve and track refunds', icon: RotateCcw, component: section(() => import('./Refunds')) },
+  { id: 'reviews', group: 'main', number: '14', title: 'Reviews & Ratings', description: 'What customers said about partners', icon: Star, component: section(() => import('./Reviews')) },
+  { id: 'notifications', group: 'main', number: '15', title: 'Notifications', description: 'In-app, SMS and email delivery', icon: Bell, component: section(() => import('./Notifications')) },
+  { id: 'reports', group: 'main', number: '16', title: 'Reports & Analytics', description: 'CSV and Excel exports', icon: FileDown, component: section(() => import('./Reports')) },
+  { id: 'staff', group: 'main', number: '17', title: 'Admin Users & Permissions', description: 'Staff, roles, permissions and sessions', icon: KeyRound, component: section(() => import('./StaffAccess')) },
+  { id: 'audit', group: 'main', number: '18', title: 'Audit Logs', description: 'Everything staff changed or opened', icon: ScrollText, permission: 'audit', component: section(() => import('./AuditLogs')) },
+  { id: 'settings', group: 'main', number: '19', title: 'Platform Settings', description: 'Fees, tax, codes, evidence, refunds, notifications', icon: Settings, component: section(() => import('./SystemSettings')) },
+
+  { id: 'overview', group: 'more', number: '', title: 'Analytics Overview', description: 'KPIs, charts, live activity', icon: LayoutDashboard, component: section(() => import('./Overview')) },
+  { id: 'finance', group: 'more', number: '', title: 'Finance Overview', description: 'Payments, commissions, payout states', icon: IndianRupee, component: section(() => import('./Finance')) },
+  { id: 'trust', group: 'more', number: '', title: 'Trust & Safety', description: 'Strikes, escalations, suspensions', icon: ShieldCheck, component: section(() => import('./TrustSafety')) },
+  { id: 'emergencies', group: 'more', number: '', title: 'Emergencies', description: 'Emergency requests and escalation', icon: Siren, component: section(() => import('./Emergencies')) },
+  { id: 'support', group: 'more', number: '', title: 'Support Center', description: 'Tickets, customer communications', icon: LifeBuoy, component: section(() => import('./Support')) },
+  { id: 'locations', group: 'more', number: '', title: 'Locations', description: 'Addresses, service areas, coverage', icon: MapPin, component: section(() => import('./Locations')) },
+  { id: 'ai', group: 'more', number: '', title: 'AI Management', description: 'Predictions, models, AI logs', icon: Sparkles, component: section(() => import('./AIManagement')) },
+  { id: 'marketing', group: 'more', number: '', title: 'Marketing & Rewards', description: 'Growth, loyalty, referrals', icon: Gift, component: section(() => import('./Marketing')) },
+  { id: 'integrity', group: 'more', number: '', title: 'Data Integrity', description: 'Do bookings, payments and payouts agree?', icon: FileSearch, component: section(() => import('./Integrity')) },
+  { id: 'database', group: 'more', number: '', title: 'Database Explorer', description: 'All Supabase tables, rows and columns', icon: Database, permission: 'database', component: section(() => import('./DatabaseExplorer')) },
+  { id: 'system', group: 'more', number: '', title: 'System Monitoring', description: 'API health, errors, integrations', icon: Activity, component: section(() => import('./SystemMonitoring')) }
 ];
 
 export const sectionById = (id) => SECTIONS.find((item) => item.id === id) || SECTIONS[0];

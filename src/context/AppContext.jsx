@@ -773,6 +773,12 @@ const [notificationsEnabled, setNotificationsEnabled] =
   // The number customers without a smartphone call to book (offline mode)
   const [phoneBookingNumber, setPhoneBookingNumber] = useState('');
 
+  // Whether new bookings use arrival and completion codes issued and checked
+  // by the server (needs the server to reach the live orders), and whether
+  // those codes also go out by SMS
+  const [serverOtp, setServerOtp] = useState(false);
+  const [smsCodes, setSmsCodes] = useState(false);
+
   // FAQ, Terms, offline-mode steps and complaint reasons, managed by
   // GigEzee staff in the database; screens fall back to their built-in
   // text until this loads
@@ -790,6 +796,8 @@ const [notificationsEnabled, setNotificationsEnabled] =
         setGstPercent(Number(config.gst_charged_percent) || 0);
         setGstin(config.gstin || '');
         setPhoneBookingNumber(config.phone_booking_number || '');
+        setServerOtp(Boolean(config.server_otp));
+        setSmsCodes(Boolean(config.sms_codes));
       })
       .catch((error) => {
         console.error('Failed to load app settings:', error);
@@ -1057,7 +1065,9 @@ const hasLiveRequest = Boolean(
         ? order.repairPhotoUrl
         : null,
       rating: order.rating ? Number(order.rating) : null,
-      feedback: order.feedback || null
+      feedback: order.feedback || null,
+      // Server-issued codes for this booking (backend/app/otp.py)
+      verification_mode: order.otpMode === 'server' ? 'SERVER' : null
     };
 
     const serialized = JSON.stringify(payload);
@@ -1182,7 +1192,9 @@ const hasLiveRequest = Boolean(
   // code until work starts, the partner holds the completion code while
   // the job is in progress.
   const otpHolderFields =
-    role !== 'partner' &&
+    activeOrder.otpMode === 'server'
+      ? null
+      : role !== 'partner' &&
     activeOrder.bookingStatus === 'ACCEPTED' &&
     Number(activeOrder.currentStep || 0) < 4
       ? ARRIVAL_OTP
@@ -3672,6 +3684,14 @@ const updatePartnerProfile = async (
 // =========================================================
 
 const handleConfirmBooking = async () => {
+  // A suspended account can't book (the server refuses its changes too)
+  if (userProfile?.account_status === 'SUSPENDED') {
+    showToast(
+      `Your account is suspended${userProfile.suspension_reason ? `: ${userProfile.suspension_reason}` : ''}. Contact GigEzee support.`
+    );
+    return;
+  }
+
   // Care services are booked by the hour and priced for those hours
   const bookedHours = isCareService(selectedService) ? careHours : null;
   const servicePrice = priceForHours(selectedService, bookedHours);
@@ -3887,8 +3907,11 @@ const handleConfirmBooking = async () => {
       createdRequestId = requestRef.key;
 
       // One canonical order is shared by the customer and partner.
-      // The code rotates on the customer's phone once the partner accepts.
-      safetyPin = generateOtp();
+      // Older flow: the code rotates on the customer's phone once the
+      // partner accepts. Server flow: no code is ever written to the order;
+      // the backend issues and checks them (backend/app/otp.py).
+      const useServerCodes = serverOtp;
+      safetyPin = useServerCodes ? null : generateOtp();
 
       await set(
         ref(
@@ -3936,7 +3959,7 @@ const handleConfirmBooking = async () => {
           status: 'PENDING',
           serviceStatus: 'pending',
           currentStep: 1,
-          safetyPin,
+          ...(useServerCodes ? { otpMode: 'server' } : { safetyPin }),
           completionOtp: null,
           etaMinutes: 12,
           area: visitArea,
@@ -5318,6 +5341,8 @@ return (
 
       verifyArrivalOtp,
       verifyCompletionOtp,
+      serverOtp,
+      smsCodes,
       requestExtraCharge,
       respondToExtraCharge,
       submitRepairPhoto,

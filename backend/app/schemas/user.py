@@ -26,6 +26,9 @@ class UserResponse(BaseModel):
     phone: Optional[str] = None
     avatar: Optional[str] = None
     role: str
+    # ACTIVE or SUSPENDED; the app stops a suspended account from booking
+    account_status: Optional[str] = "ACTIVE"
+    suspension_reason: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
