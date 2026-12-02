@@ -45,7 +45,7 @@ const PROBLEM_CATEGORIES = [
 ];
 
 // Phone photos are 3-8 MB; the evidence only needs to be clear
-const shrinkPhoto = (file) => new Promise((resolve) => {
+export const shrinkPhoto = (file) => new Promise((resolve) => {
   if (!file.type.startsWith('image/')) {
     resolve(file);
     return;
@@ -130,10 +130,40 @@ const CodeEntry = ({ label, onVerify, busy }) => {
   );
 };
 
+// Categories that are recorded as a video, so the video button leads
+const VIDEO_CATEGORIES = new Set(['VIDEO_EXPLANATION', 'INSPECTION_VIDEO']);
+
+// Same limit as the server (backend/app/evidence_store.py MAX_VIDEO_BYTES);
+// checked here so a long clip isn't uploaded only to be refused
+const MAX_VIDEO_BYTES = 40 * 1024 * 1024;
+
+const secondary = 'flex-1 py-2 rounded-xl border border-slate-200 bg-white text-[11px] font-bold text-[#0b1c30] text-center cursor-pointer active:scale-95 transition-all';
+
+// One button, one kind of file. A single input asking for "photo or
+// video" from the camera doesn't open the camera on Android Chrome (it
+// falls back to a chooser or the gallery), so the camera buttons each ask
+// for exactly one, like the app's other camera buttons do.
+const FilePicker = ({ label, icon, accept, capture, className, onChange }) => (
+  <label className={className}>
+    <span className="inline-flex items-center justify-center gap-1.5">
+      <span className="material-symbols-outlined text-[16px]" aria-hidden="true">{icon}</span>
+      {label}
+    </span>
+    <input
+      type="file"
+      accept={accept}
+      {...(capture ? { capture } : {})}
+      className="hidden"
+      onChange={onChange}
+    />
+  </label>
+);
+
 const EvidenceUploader = ({ orderId, stage, count, onUploaded, onFinalPhoto, showToast }) => {
   const [category, setCategory] = useState(CATEGORIES[stage][0][0]);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     setCategory(CATEGORIES[stage][0][0]);
@@ -144,6 +174,15 @@ const EvidenceUploader = ({ orderId, stage, count, onUploaded, onFinalPhoto, sho
     event.target.value = '';
 
     if (!chosen) return;
+
+    setError('');
+
+    if (chosen.type.startsWith('video/') && chosen.size > MAX_VIDEO_BYTES) {
+      setError(
+        `That video is ${Math.round(chosen.size / (1024 * 1024))} MB. Videos can be up to 40 MB, so record a shorter clip (about 20 seconds).`
+      );
+      return;
+    }
 
     setBusy(true);
 
@@ -170,12 +209,22 @@ const EvidenceUploader = ({ orderId, stage, count, onUploaded, onFinalPhoto, sho
       if (stage === 'AFTER' && category === 'FINAL_RESULT' && file.type.startsWith('image/')) {
         onFinalPhoto?.(file);
       }
-    } catch (error) {
-      showToast?.(error.message || 'Couldn\'t upload. Please try again.');
+    } catch (uploadError) {
+      const message = uploadError.message || 'Couldn\'t upload. Please try again.';
+      setError(message);
+      showToast?.(message);
     } finally {
       setBusy(false);
     }
   };
+
+  const wantsVideo = VIDEO_CATEGORIES.has(category);
+  const photoButton = (className) => (
+    <FilePicker label="Take photo" icon="photo_camera" accept="image/*" capture="environment" className={className} onChange={upload} />
+  );
+  const videoButton = (className) => (
+    <FilePicker label="Record video" icon="videocam" accept="video/*" capture="environment" className={className} onChange={upload} />
+  );
 
   return (
     <div className="space-y-2">
@@ -186,10 +235,20 @@ const EvidenceUploader = ({ orderId, stage, count, onUploaded, onFinalPhoto, sho
         <span className="shrink-0 self-center text-[11px] font-bold text-slate-500">{`${count} saved`}</span>
       </div>
       <input value={note} onChange={(event) => setNote(event.target.value.slice(0, 300))} placeholder="Note (optional)" className={field} />
-      <label className={`${primary} block text-center cursor-pointer ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
-        {busy ? 'Uploading…' : 'Take photo or video'}
-        <input type="file" accept="image/*,video/*" capture="environment" className="hidden" onChange={upload} />
-      </label>
+      {busy ? (
+        <div className={`${primary} block text-center opacity-60`} role="status">Uploading…</div>
+      ) : (
+        <>
+          {wantsVideo
+            ? videoButton(`${primary} block text-center cursor-pointer`)
+            : photoButton(`${primary} block text-center cursor-pointer`)}
+          <div className="flex gap-2">
+            {wantsVideo ? photoButton(secondary) : videoButton(secondary)}
+            <FilePicker label="From gallery" icon="photo_library" accept="image/*,video/*" className={secondary} onChange={upload} />
+          </div>
+        </>
+      )}
+      {error && <p className="text-[11px] text-red-500" role="alert">{error}</p>}
     </div>
   );
 };

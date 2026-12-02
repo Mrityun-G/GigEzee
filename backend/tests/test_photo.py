@@ -62,11 +62,26 @@ def check(label, ok):
 
 
 # ---------- one booking the partner is working on ----------
-# Only the booking_details row matters here: it is what the upload
-# checks the order id against.
+# The upload checks the order id against booking_details, and that the
+# caller is the customer or the partner on that booking (QA BUG-05)
+from app.models.booking import Booking
+from app.models.partner import Partner
+from app.models.user import User
+
 db = TestSession()
+partner_user = User(firebase_uid="uid-partner", name="Partner", email="partner@example.com", role="PARTNER")
+customer_user = User(firebase_uid="uid-customer", name="Customer", email="customer@example.com", role="MEMBER")
+db.add_all([partner_user, customer_user])
+db.flush()
+photo_partner = Partner(user_id=partner_user.id, experience_years=1, hourly_rate=0.0)
+db.add(photo_partner)
+db.flush()
+job = Booking(user_id=customer_user.id, partner_id=photo_partner.id, service_id=uuid.uuid4(),
+              booking_time=datetime.utcnow(), status="IN_PROGRESS", total_amount=599.0)
+db.add(job)
+db.flush()
 db.add(BookingDetail(
-    booking_id=uuid.uuid4(),
+    booking_id=job.id,
     firebase_order_id="order-abc",
     current_step=3,
     base_amount=599.0,

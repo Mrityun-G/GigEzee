@@ -252,7 +252,9 @@ def _step(db: Session, session: Session_, digits: str) -> Reply:
         if digits not in ("1", "2", "3", "4", "5"):
             return _invalid_then_repeat(session)
 
-        pb.save_rating(_load_order(session.data["order_id"]), int(digits))
+        rated_order = _load_order(session.data["order_id"])
+        pb.save_rating(rated_order, int(digits))
+        pb.record_rating(db, rated_order, int(digits))
         session.state = "STATUS"
         session.options = {"8": "complaint", "0": "new"}
         return _join(

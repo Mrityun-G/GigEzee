@@ -1,21 +1,43 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional
 from uuid import UUID
 from datetime import datetime
-from typing import Optional
+
+# The only accounts the apps create. Staff access is never a user role: it
+# comes from GIGEZEE_ADMIN_EMAILS and the admin_staff table (app/authz.py).
+SIGN_UP_ROLES = ("MEMBER", "PARTNER")
+
 
 class UserUpdate(BaseModel):
-    name: Optional[str] = None
-    phone: Optional[str] = None
-    avatar: Optional[str] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    phone: Optional[str] = Field(default=None, max_length=20)
+    avatar: Optional[str] = Field(default=None, max_length=2048)
+
 
 class UserCreate(BaseModel):
-    firebase_uid: str
+    firebase_uid: str = Field(min_length=1, max_length=128)
     name: str
     email: EmailStr
-    phone: Optional[str] = None
-    avatar: Optional[str] = None
+    phone: Optional[str] = Field(default=None, max_length=20)
+    avatar: Optional[str] = Field(default=None, max_length=2048)
     role: str = "MEMBER"
+
+    @field_validator("name")
+    @classmethod
+    def tidy_name(cls, value: str) -> str:
+        # Sign-in sends the Google display name; a very long one is cut
+        # short rather than refusing the sign-in
+        return (value or "").strip()[:100] or "GigEzee User"
+
+    @field_validator("role")
+    @classmethod
+    def known_role(cls, value: str) -> str:
+        role = (value or "MEMBER").strip().upper()
+
+        if role not in SIGN_UP_ROLES:
+            raise ValueError("role must be MEMBER or PARTNER")
+
+        return role
 
 
 class UserResponse(BaseModel):

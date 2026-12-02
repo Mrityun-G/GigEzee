@@ -3926,6 +3926,9 @@ const handleConfirmBooking = async () => {
             userProfile?.id ||
             authUser?.uid ||
             null,
+          // The database rules let only this sign-in and the partner read
+          // or change the order (firebase/database.rules.json)
+          customerUid: authUser?.uid || null,
           customerName:
             userProfile?.name ||
             authUser?.displayName ||

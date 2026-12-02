@@ -41,3 +41,8 @@ android/local.properties
 admin-portal/dist/
 # Firebase emulator logs (npm run test:rules)
 *-debug.log
+
+# Playwright output
+test-results/
+playwright-report/
+reports/e2e-results.json

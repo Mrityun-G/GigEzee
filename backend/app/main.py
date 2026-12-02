@@ -288,8 +288,10 @@ def database_test():
             "test": value
         }
 
-    except Exception as e:
+    except Exception:
+        # The driver's message names the database host and user; it goes
+        # to the server log, not to whoever asked
+        logging.getLogger(__name__).exception("Database check failed")
         return {
-            "database": "connection failed",
-            "error": str(e)
+            "database": "connection failed"
         }

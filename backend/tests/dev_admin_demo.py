@@ -16,6 +16,7 @@ The demo sign-in only works against this server: the dashboard's demo
 switch exists in `npm run dev` only, and the real backend checks every
 Firebase token.
 """
+import os
 import random
 import struct
 import sys
@@ -67,7 +68,8 @@ from app.models.staff import AdminAuditLog, StaffMember, UserSignIn
 from app.models.user import User
 from app.service_catalog import sync_service_catalog
 
-DB_FILE = Path(tempfile.gettempdir()) / "gigezee-admin-demo.db"
+# One file per port, so a second demo (e.g. GIGEZEE_DEMO_AS=customer) can run alongside
+DB_FILE = Path(tempfile.gettempdir()) / f"gigezee-admin-demo-{os.getenv('GIGEZEE_DEMO_PORT', '8011')}.db"
 DB_FILE.unlink(missing_ok=True)
 
 engine = create_engine(f"sqlite:///{DB_FILE}", connect_args={"check_same_thread": False})
@@ -510,12 +512,21 @@ DEMO_CLAIMS = {
     "auth_time": int(now.timestamp()), "firebase": {"sign_in_provider": "google.com"},
 }
 
+# GIGEZEE_DEMO_AS=customer signs every request in as an ordinary customer
+# (cust-1) instead, to see the portal and the admin API turn them away
+if os.getenv("GIGEZEE_DEMO_AS") == "customer":
+    with Session() as s:
+        demo_customer = s.query(User).filter(User.firebase_uid == "cust-1").one()
+        DEMO_CLAIMS = {**DEMO_CLAIMS, "sub": demo_customer.firebase_uid,
+                       "email": demo_customer.email, "name": demo_customer.name}
+
 api.dependency_overrides[get_db] = _db
 api.dependency_overrides[current_firebase_claims] = lambda: DEMO_CLAIMS
-api.dependency_overrides[current_firebase_uid] = lambda: "demo-owner"
+api.dependency_overrides[current_firebase_uid] = lambda: DEMO_CLAIMS["sub"]
 
 if __name__ == "__main__":
     import uvicorn
 
-    print(f"GigEzee admin demo on http://127.0.0.1:8011 (data in {DB_FILE})")
-    uvicorn.run(api, host="127.0.0.1", port=8011, log_level="warning")
+    port = int(os.getenv("GIGEZEE_DEMO_PORT", "8011"))
+    print(f"GigEzee admin demo on http://127.0.0.1:{port} as {DEMO_CLAIMS['sub']} (data in {DB_FILE})")
+    uvicorn.run(api, host="127.0.0.1", port=port, log_level="warning")

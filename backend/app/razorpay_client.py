@@ -1,7 +1,7 @@
 import requests
 from fastapi import HTTPException
 
-from app.config import RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET
+from app.config import NO_LIVE_SERVICES, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET
 
 
 # Payments and transfers are on /v1; Route linked accounts are on /v2
@@ -20,6 +20,9 @@ def razorpay_request(
     params: dict = None,
     headers: dict = None
 ) -> dict:
+    if NO_LIVE_SERVICES:
+        raise HTTPException(status_code=503, detail="Razorpay is switched off (GIGEZEE_NO_LIVE_SERVICES)")
+
     if not RAZORPAY_KEY_ID or not RAZORPAY_KEY_SECRET:
         raise HTTPException(
             status_code=500,

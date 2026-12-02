@@ -7,7 +7,7 @@ from typing import Optional
 import firebase_admin
 from firebase_admin import credentials, db
 
-from app.config import env_setting
+from app.config import NO_LIVE_SERVICES, env_setting
 
 
 # =========================================================
@@ -35,6 +35,9 @@ class FirebaseUnavailable(Exception):
 
 def _firebase_app() -> firebase_admin.App:
     global _app
+
+    if NO_LIVE_SERVICES:
+        raise FirebaseUnavailable("live services are switched off (GIGEZEE_NO_LIVE_SERVICES)")
 
     with _lock:
         if _app is not None:
@@ -72,6 +75,49 @@ def _firebase_app() -> firebase_admin.App:
 def rtdb(path: str) -> db.Reference:
     """A reference into the live database. Raises FirebaseUnavailable."""
     return db.reference(path, app=_firebase_app())
+
+
+# Which Firebase sign-in owns each partner id. The database rules
+# (firebase/database.rules.json) compare it with auth.uid, so a partner
+# reads only their own booking requests and jobs. Only this service
+# account writes it; the apps can't.
+PARTNER_OWNERS = "partnerOwners"
+
+# Phone (IVR) bookings: no app, so no customer sign-in. A uid no account
+# can have, which keeps those orders to their partner and the server.
+PHONE_CUSTOMER_UID = "phone-booking"
+
+_linked: set = set()
+
+
+def link_partner_owner(partner_id, firebase_uid: Optional[str]) -> bool:
+    """
+    Record (or, with no uid, clear) the sign-in that owns a partner id.
+    Best effort: False when Firebase isn't set up or can't be reached,
+    and the next sign-in tries again.
+    """
+    key = (str(partner_id), firebase_uid)
+
+    if firebase_uid and key in _linked:
+        return True
+
+    try:
+        ref = rtdb(f"{PARTNER_OWNERS}/{partner_id}")
+
+        if firebase_uid:
+            if ref.get() != firebase_uid:
+                ref.set(firebase_uid)
+            _linked.add(key)
+        else:
+            ref.delete()
+            _linked.difference_update({k for k in _linked if k[0] == str(partner_id)})
+    except FirebaseUnavailable:
+        return False
+    except Exception:
+        logger.exception("Couldn't record the owner of partner %s", partner_id)
+        return False
+
+    return True
 
 
 def to_db_key(order_id: str) -> str:

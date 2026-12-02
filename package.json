@@ -11,7 +11,8 @@
     "apk": "node tools/build-apks.mjs",
     "build:admin": "vite build --config vite.admin.config.js",
     "dev:admin": "vite --config vite.admin.config.js",
-    "test:rules": "npx -y firebase-tools@13 emulators:exec --only database,auth --project demo-gigezee \"node firebase/rules.test.cjs\""
+    "test:rules": "npx -y firebase-tools@13 emulators:exec --only database,auth --project demo-gigezee \"node firebase/rules.test.cjs\"",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@capacitor/android": "^8.5.2",
@@ -27,6 +28,7 @@
     "react-leaflet": "^4.2.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.5.1",

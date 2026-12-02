@@ -14,7 +14,7 @@ from typing import Optional
 
 import requests
 
-from app.config import SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL
+from app.config import NO_LIVE_SERVICES, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL
 
 
 class StorageUnavailable(RuntimeError):
@@ -22,7 +22,7 @@ class StorageUnavailable(RuntimeError):
 
 
 def is_configured() -> bool:
-    return bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY)
+    return bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY) and not NO_LIVE_SERVICES
 
 
 def upload(

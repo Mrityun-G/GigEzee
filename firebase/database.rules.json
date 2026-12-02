@@ -12,11 +12,25 @@
   write, cap the size of what can be written, and keep the trees out
   of one listable root.
 
-  KNOWN GAP: a signed-in user can still read another user's order if
-  they know its id. Closing that needs customerUid and partnerUid
-  (Firebase uids) stored on each order so the rule can compare them
-  with auth.uid - today the order carries Supabase UUIDs, which auth
-  cannot be matched against. Tracked as the next step.
+  WHO MAY SEE A BOOKING (QA pass, December 2026)
+  Orders, booking requests, chats and calls belong to two people: the
+  customer (customerUid, the Firebase uid the app writes when it creates
+  the booking) and the partner (partnerOwners/<partner id>, the partner's
+  Firebase uid, written only by the backend when the partner signs in).
+  Nobody else can read or change them. A customer can't list a partner's
+  requests; a partner can't read another partner's jobs.
+
+  Booking requests use customerFirebaseUid, which every app version has
+  always written, so they are protected for old and new apps alike.
+  Older app versions don't write customerUid on orders. Those orders
+  (and their chats and calls) keep the old rule (any signed-in user)
+  while rulesConfig/legacyClients is not false. Once every phone runs the update, set rulesConfig/legacyClients
+  to false in the Firebase console and the old rule stops applying.
+  Phone (IVR) bookings carry customerUid "phone-booking", which no
+  sign-in has, so only their partner and the server see them.
+
+  partnerOwners/<partner id>   partner's Firebase uid (server only)
+  rulesConfig/legacyClients    false once old app versions are retired
 
   Deploy:  firebase deploy --only database
 
@@ -42,9 +56,15 @@
     ".write": false,
     "orders": {
       "$orderId": {
-        ".read": "auth != null",
-        ".write": "auth != null",
-        ".validate": "data.child('otpMode').val() != 'server' || newData.child('otpMode').val() == 'server'",
+        ".read": "auth != null && (data.child('customerUid').val() === auth.uid || (data.child('partnerId').isString() && root.child('partnerOwners').child(data.child('partnerId').val()).val() === auth.uid) || (!data.child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))",
+        ".write": "auth != null && ((!data.exists() && (newData.child('customerUid').val() === auth.uid || (!newData.child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))) || (data.exists() && (data.child('customerUid').val() === auth.uid || (data.child('partnerId').isString() && root.child('partnerOwners').child(data.child('partnerId').val()).val() === auth.uid) || (!data.child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))))",
+        ".validate": "(data.child('otpMode').val() != 'server' || newData.child('otpMode').val() == 'server') && (!data.child('customerUid').exists() || newData.child('customerUid').val() === data.child('customerUid').val()) && (!data.child('customerUid').exists() || !data.child('partnerId').exists() || newData.child('partnerId').val() === data.child('partnerId').val())",
+        "customerUid": {
+          ".validate": "newData.isString() && newData.val().length <= 128 && (data.exists() || !root.child('orders').child($orderId).exists())"
+        },
+        "repairPhotoUrl": {
+          ".validate": "newData.isString() && newData.val().length <= 500000 && (newData.val().beginsWith('https://') || newData.val().beginsWith('http://') || newData.val().beginsWith('data:image/'))"
+        },
         "orderId": {
           ".validate": "newData.isString() && newData.val().length <= 128"
         },
@@ -80,6 +100,9 @@
             "amount": {
               ".validate": "newData.isNumber() && newData.val() >= 0"
             },
+            "photoUrl": {
+              ".validate": "newData.isString() && newData.val().length <= 500000 && (newData.val().beginsWith('https://') || newData.val().beginsWith('http://') || newData.val().beginsWith('data:image/'))"
+            },
             "item": {
               ".validate": "newData.isString() && newData.val().length <= 200"
             }
@@ -102,9 +125,12 @@
     },
     "bookingRequests": {
       "$partnerId": {
-        ".read": "auth != null",
-        ".write": "auth != null",
+        ".read": "auth != null && root.child('partnerOwners').child($partnerId).val() === auth.uid",
+        ".write": "auth != null && root.child('partnerOwners').child($partnerId).val() === auth.uid",
         "$requestId": {
+          ".read": "auth != null && data.child('customerFirebaseUid').val() === auth.uid",
+          ".write": "auth != null && ((!data.exists() && newData.child('customerFirebaseUid').val() === auth.uid) || (data.exists() && data.child('customerFirebaseUid').val() === auth.uid))",
+          ".validate": "!data.child('customerFirebaseUid').exists() || newData.child('customerFirebaseUid').val() === data.child('customerFirebaseUid').val()",
           "expiresIn": {
             ".validate": "newData.isNumber() && newData.val() <= 3600"
           },
@@ -116,8 +142,8 @@
     },
     "chats": {
       "$orderKey": {
-        ".read": "auth != null",
-        ".write": "auth != null",
+        ".read": "auth != null && (root.child('orders').child($orderKey).child('customerUid').val() === auth.uid || (root.child('orders').child($orderKey).child('partnerId').isString() && root.child('partnerOwners').child(root.child('orders').child($orderKey).child('partnerId').val()).val() === auth.uid) || (!root.child('orders').child($orderKey).child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))",
+        ".write": "auth != null && (root.child('orders').child($orderKey).child('customerUid').val() === auth.uid || (root.child('orders').child($orderKey).child('partnerId').isString() && root.child('partnerOwners').child(root.child('orders').child($orderKey).child('partnerId').val()).val() === auth.uid) || (!root.child('orders').child($orderKey).child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))",
         "messages": {
           "$messageId": {
             "text": {
@@ -138,8 +164,8 @@
     },
     "calls": {
       "$orderKey": {
-        ".read": "auth != null",
-        ".write": "auth != null",
+        ".read": "auth != null && (root.child('orders').child($orderKey).child('customerUid').val() === auth.uid || (root.child('orders').child($orderKey).child('partnerId').isString() && root.child('partnerOwners').child(root.child('orders').child($orderKey).child('partnerId').val()).val() === auth.uid) || (!root.child('orders').child($orderKey).child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))",
+        ".write": "auth != null && (root.child('orders').child($orderKey).child('customerUid').val() === auth.uid || (root.child('orders').child($orderKey).child('partnerId').isString() && root.child('partnerOwners').child(root.child('orders').child($orderKey).child('partnerId').val()).val() === auth.uid) || (!root.child('orders').child($orderKey).child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))",
         "status": {
           ".validate": "newData.isString() && newData.val().matches(/^(ringing|active|ended|declined|missed|cancelled)$/)"
         },
@@ -170,8 +196,16 @@
     },
     "orderVerifications": {
       "$orderId": {
-        ".read": "auth != null"
+        ".read": "auth != null && (root.child('orders').child($orderId).child('customerUid').val() === auth.uid || (root.child('orders').child($orderId).child('partnerId').isString() && root.child('partnerOwners').child(root.child('orders').child($orderId).child('partnerId').val()).val() === auth.uid) || (!root.child('orders').child($orderId).child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))"
       }
+    },
+    "partnerOwners": {
+      "$partnerId": {
+        ".read": "auth != null && data.val() === auth.uid"
+      }
+    },
+    "rulesConfig": {
+      ".read": "auth != null"
     }
   }
 }

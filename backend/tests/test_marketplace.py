@@ -272,6 +272,10 @@ with TestSession() as db:
     app_config.add_new_complaint_reasons(db)
     sync_service_catalog(db)
     service = db.query(Service).filter(Service.is_active.is_(True)).order_by(Service.sort_order).first()
+    # The bookings below are made at 300, 400 and 500 rupees; the server
+    # refuses a new booking priced below the catalog (QA BUG-02), so the
+    # test service costs less than the cheapest of them
+    service.price = 250
     SERVICE_ID, SERVICE_TITLE = service.id, service.title
 
     def person(uid, name, email, role="MEMBER", phone=None):

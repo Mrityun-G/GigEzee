@@ -71,7 +71,10 @@ keeps read access.
    |---|---|
    | `VITE_BACKEND_URL` | Your Render API, e.g. `https://api-gigezee.onrender.com` |
    | `VITE_FIREBASE_API_KEY` … `VITE_FIREBASE_APP_ID` | The same seven Firebase values as the customer app |
-   | `VITE_ADMIN_PORTAL_URL` | This portal's own address, e.g. `https://admin-gigezee.vercel.app` |
+
+   Don't set `VITE_ADMIN_PORTAL_URL` here. It belongs only in the customer
+   app's project (step 7); on the portal a value that doesn't match its
+   own address would send staff away to that address.
 
 4. Deploy. Optionally add a custom domain such as `admin.gigezee.in`.
 5. **Firebase console → Authentication → Settings → Authorized domains:**

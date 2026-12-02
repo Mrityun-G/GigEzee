@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from uuid import UUID
 
 from app.auth import current_firebase_claims, current_firebase_uid, token_email
-from app.authz import require_self, require_user
+from app.authz import has_permission, require_self, require_user
 from app.database import get_db
 from app.models.booking import Booking
 from app.models.booking_detail import BookingDetail
@@ -14,6 +14,7 @@ from app.models.partner_document import PartnerDocument
 from app.models.user import User
 from app.models.partner import Partner
 from app.schemas.user import UserCreate, UserResponse, UserUpdate
+from app.firebase_rtdb import link_partner_owner
 from app.sign_ins import record_sign_in
 from app.supabase_storage import StorageUnavailable, upload as storage_upload
 
@@ -40,6 +41,8 @@ def ensure_partner_profile(
     ).first()
 
     if partner:
+        # Lets the database rules know this sign-in owns the partner id
+        link_partner_owner(partner.id, user.firebase_uid)
         return partner
 
     partner = Partner(
@@ -57,6 +60,7 @@ def ensure_partner_profile(
     db.add(partner)
     db.commit()
     db.refresh(partner)
+    link_partner_owner(partner.id, user.firebase_uid)
 
     return partner
 
@@ -289,7 +293,14 @@ def update_user(
     db: Session = Depends(get_db),
     caller: User = Depends(require_user)
 ):
-    require_self(caller, user_id)
+    # Reading is open to any staff member (require_self), but changing
+    # someone else's profile needs the customers permission: a read-only
+    # Viewer or a Finance Admin has no business renaming a customer
+    if caller.id != user_id and not has_permission(caller, "customers"):
+        raise HTTPException(
+            status_code=403,
+            detail="You can only change your own profile."
+        )
 
     user = db.query(User).filter(
         User.id == user_id
@@ -465,6 +476,10 @@ def delete_my_account(
     caller.firebase_uid = f"deleted:{caller.id}"
 
     db.commit()
+
+    # The old sign-in no longer owns the partner's requests and jobs
+    if partner:
+        link_partner_owner(partner.id, None)
 
     return {
         "deleted": True,
