@@ -51,3 +51,23 @@ BEGIN
         END LOOP;
     END LOOP;
 END $$;
+
+-- Hardening pass (reports/hardening): the ledger's append-only check is a
+-- trigger function and is only ever run by its trigger. Supabase's default
+-- privileges let the browser roles call public functions over the REST API
+-- (/rpc); nothing should call this one, so they can't. The trigger keeps
+-- working: firing a trigger doesn't need EXECUTE, and the backend owns it.
+DO $$
+DECLARE
+    r text;
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'gigezee_ledger_is_append_only') THEN
+        REVOKE EXECUTE ON FUNCTION public.gigezee_ledger_is_append_only() FROM PUBLIC;
+
+        FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+                EXECUTE format('REVOKE EXECUTE ON FUNCTION public.gigezee_ledger_is_append_only() FROM %I', r);
+            END IF;
+        END LOOP;
+    END IF;
+END $$;

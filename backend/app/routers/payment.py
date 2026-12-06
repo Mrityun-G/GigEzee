@@ -28,9 +28,9 @@ from app.razorpay_client import razorpay_request, to_paise
 from app.routers.payouts import CASH_COLLECTED
 from app.app_config import setting
 from app.tax import booking_tax
-from app import lifecycle, payments_core
+from app import lifecycle, payments_core, security_events
 from app.models.finance import (
-    CAPTURED, FAILED, REFUND_FAILED, REFUND_PROCESSED, PaymentTransaction,
+    CAPTURED, CREATED, FAILED, REFUND_FAILED, REFUND_PROCESSED, PaymentTransaction,
     PaymentWebhookEvent, Refund,
 )
 
@@ -198,6 +198,24 @@ def create_payment_order(
             detail="Your bill is still updating. Please wait a moment and try again."
         )
 
+    # Tapping Pay again reuses the order already opened for this exact bill
+    # rather than opening one more at Razorpay each time (a payment made on
+    # any of them is accepted; see verify_payment)
+    open_txn = payments_core.transaction_for_order(db, detail.razorpay_order_id)
+
+    if (
+        open_txn is not None
+        and open_txn.booking_id == booking.id
+        and open_txn.status in (CREATED, FAILED)
+        and to_paise(open_txn.total_amount) == to_paise(total)
+    ):
+        return {
+            "razorpay_order_id": open_txn.razorpay_order_id,
+            "amount": to_paise(total),
+            "currency": "INR",
+            "key_id": RAZORPAY_KEY_ID
+        }
+
     order = razorpay_request("POST", "/orders", {
         "amount": to_paise(total),
         "currency": "INR",
@@ -226,6 +244,7 @@ def create_payment_order(
 @router.post("/verify")
 def verify_payment(
     data: VerifyPaymentRequest,
+    request: Request,
     db: Session = Depends(get_db),
     caller: User = Depends(require_user)
 ):
@@ -240,7 +259,18 @@ def verify_payment(
     ):
         return payment_result(detail)
 
-    if data.razorpay_order_id != detail.razorpay_order_id:
+    # The latest order, or an earlier one opened for this same booking (a
+    # second tab, or a retry after the bill was re-opened)
+    order_txn = payments_core.transaction_for_order(db, data.razorpay_order_id)
+
+    if data.razorpay_order_id != detail.razorpay_order_id and (
+        order_txn is None or order_txn.booking_id != booking.id
+    ):
+        security_events.record(
+            "payment.order_mismatch", security_events.WARNING, request=request, user=caller,
+            summary="Tried to confirm a payment against another booking's order",
+            details={"booking_id": booking.id, "razorpay_order_id": data.razorpay_order_id[:60]},
+        )
         raise HTTPException(
             status_code=400,
             detail="This payment doesn't belong to this booking."
@@ -255,6 +285,12 @@ def verify_payment(
     ).hexdigest()
 
     if not hmac.compare_digest(expected_signature, data.razorpay_signature):
+        security_events.record(
+            "payment.signature_invalid", security_events.CRITICAL, request=request, user=caller,
+            summary="A payment confirmation arrived with a forged or altered signature",
+            details={"booking_id": booking.id, "razorpay_order_id": data.razorpay_order_id[:60],
+                     "razorpay_payment_id": data.razorpay_payment_id[:60]},
+        )
         raise HTTPException(
             status_code=400,
             detail="Payment signature is invalid."
@@ -269,6 +305,13 @@ def verify_payment(
         or payment.get("amount") != expected_paise
         or payment.get("currency") != "INR"
     ):
+        security_events.record(
+            "payment.amount_mismatch", security_events.CRITICAL, request=request, user=caller,
+            summary="A payment's amount or order didn't match the bill",
+            details={"booking_id": booking.id, "expected_paise": expected_paise,
+                     "paid_paise": payment.get("amount"), "currency": payment.get("currency"),
+                     "razorpay_payment_id": data.razorpay_payment_id[:60]},
+        )
         raise HTTPException(
             status_code=400,
             detail="Payment amount doesn't match the bill."
@@ -326,9 +369,14 @@ class CashRejected(Exception):
     pass
 
 
+class CashBillMismatch(CashRejected):
+    pass
+
+
 @router.post("/cash")
 def record_cash_payment(
     data: CashPaymentRequest,
+    request: Request,
     firebase_uid: str = Depends(current_firebase_uid),
     db: Session = Depends(get_db)
 ):
@@ -348,12 +396,29 @@ def record_cash_payment(
 
     paid_at = datetime.utcnow()
 
+    # The bill is the server's: priced by the server when the call booked
+    # it, plus the parts it recorded as approved. The live order's
+    # totalAmount can be written by the partner's own phone, so it is only
+    # compared, never trusted; a partner lowering it would otherwise lower
+    # GigEzee's commission and the customer's receipt.
+    server_total = round(float(booking.total_amount or 0), 2)
+    seen = {}
+
     def complete(order):
         if not order:
             raise CashRejected("This booking couldn't be found.")
 
         if order.get("paymentStatus") == "PAID":
             return order
+
+        live_total = float(order.get("totalAmount") or 0)
+
+        if abs(live_total - server_total) > 0.01:
+            seen["live_total"] = live_total
+            raise CashBillMismatch(
+                "The bill on this job doesn't match GigEzee's record yet. "
+                "Wait a moment for it to update, then try again."
+            )
 
         if int(order.get("currentStep") or 0) != 4:
             raise CashRejected("Start the job with the customer's arrival code first.")
@@ -385,28 +450,25 @@ def record_cash_payment(
         return order
 
     try:
-        order = rtdb(f"orders/{to_db_key(data.firebase_order_id)}").transaction(complete)
+        rtdb(f"orders/{to_db_key(data.firebase_order_id)}").transaction(complete)
+    except CashBillMismatch as error:
+        security_events.record(
+            "payment.cash_bill_mismatch", security_events.WARNING, request=request, user=owner,
+            summary="A cash confirmation's live bill differed from the server's bill",
+            details={"booking_id": booking.id, "server_total": server_total,
+                     "live_total": seen.get("live_total")},
+        )
+        raise HTTPException(status_code=409, detail=str(error))
     except CashRejected as error:
         raise HTTPException(status_code=409, detail=str(error))
     except FirebaseUnavailable:
         raise HTTPException(status_code=503, detail="Cash payments aren't set up on the server yet.")
 
-    total = float(order.get("totalAmount") or 0)
-    extras = sum(
-        float(charge.get("amount") or 0)
-        for charge in (order.get("extraCharges") or {}).values()
-        if charge and charge.get("status") == "APPROVED"
-    )
-    cgst = float(order.get("cgst") or 0)
-    sgst = float(order.get("sgst") or 0)
-    split = calculate_split(total, extras, cgst + sgst)
+    total = server_total
+    extras = approved_extras_total(db, booking.id)
+    split = calculate_split(total, extras, booking_tax(detail))
 
     booking.status = "COMPLETED"
-    booking.total_amount = total
-
-    if cgst or sgst:
-        detail.cgst_amount = cgst
-        detail.sgst_amount = sgst
 
     detail.payment_status = "PAID"
     detail.amount_paid = total
@@ -552,6 +614,15 @@ def handle_payment_captured(db: Session, payment: dict) -> str:
 
     if payment.get("currency") != "INR" or payment.get("amount") != to_paise(booking.total_amount):
         if detail.payment_status != "PAID":
+            security_events.record(
+                "payment.amount_mismatch", security_events.CRITICAL,
+                facts={"path": "/payments/webhook", "method": "POST"},
+                summary="Razorpay reported a captured payment that doesn't match the bill; held for review",
+                details={"booking_id": booking.id, "expected_paise": to_paise(booking.total_amount),
+                         "paid_paise": payment.get("amount"), "currency": payment.get("currency"),
+                         "razorpay_payment_id": str(payment.get("id"))[:60]},
+                db=db,
+            )
             return "held: amount doesn't match the bill"
 
     split = calculate_split(
@@ -651,6 +722,12 @@ async def razorpay_webhook(request: Request, db: Session = Depends(get_db)):
     existing = db.query(PaymentWebhookEvent).filter(PaymentWebhookEvent.event_id == event_id).first()
 
     if not valid:
+        security_events.record(
+            "webhook.signature_invalid", security_events.WARNING, request=request,
+            summary="A payment webhook arrived with a bad signature (forged, or the webhook secret is wrong)",
+            details={"event": event, "bytes": len(body)},
+        )
+
         # Kept (without the body) so staff can see someone is sending fakes
         if existing is None:
             db.add(PaymentWebhookEvent(

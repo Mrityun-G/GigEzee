@@ -133,7 +133,14 @@ export const authorizedFetch = async (path, options = {}) => {
       return authorizedFetch(path, { ...options, retried: true });
     }
 
-    const error = new Error(detail || `Request failed (${response.status})`);
+    // Staff with two-step verification sign in through the admin portal,
+    // which asks for the authenticator code; this screen can't
+    const twoStep = ['mfa_required', 'mfa_invalid', 'mfa_locked', 'mfa_enrollment_required'].includes(code);
+    const error = new Error(
+      twoStep
+        ? 'Your staff account uses two-step verification. Open the GigEzee admin portal to sign in with your authenticator code.'
+        : detail || `Request failed (${response.status})`
+    );
     error.status = response.status;
     error.code = code;
 

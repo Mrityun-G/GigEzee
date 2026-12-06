@@ -23,3 +23,4 @@ from app.models.finance import LedgerEntry, PaymentTransaction, PaymentWebhookEv
 from app.models.dispute import DisputeHistory, PartnerComplaint  # noqa: E402,F401
 from app.models.diagnosis import Diagnosis  # noqa: E402,F401
 from app.models.client_error import ClientError  # noqa: E402,F401
+from app.models.security import SecurityEvent, StaffMfa  # noqa: E402,F401

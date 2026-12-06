@@ -3,7 +3,7 @@ import {
   GoogleAuthProvider, onAuthStateChanged, sendEmailVerification, sendPasswordResetEmail,
   signInWithEmailAndPassword, signInWithPopup, signOut
 } from 'firebase/auth';
-import { LogOut, Mail, Menu, ShieldAlert, X } from 'lucide-react';
+import { KeyRound, LogOut, Mail, Menu, ShieldAlert, X } from 'lucide-react';
 import { DEMO, adminAuth, isFirebaseConfigured } from './firebase';
 import { adminFetch, onSessionLost, portalSession } from './api';
 import {
@@ -15,6 +15,7 @@ import { GROUPS, SECTIONS, sectionById } from './sections';
 import { Inspector, inspectorTitle } from './inspectors';
 import { useDebounced } from './hooks';
 import { bookingStatus, rupees } from './format';
+import { CodeForm, SetupPanel } from './mfa';
 
 // Signed-in staff are signed out after this long without touching the page:
 // the dashboard shows everyone's personal data. The server's own idle limit
@@ -215,6 +216,45 @@ const Unverified = ({ user, onRetry, onSignOut }) => {
     </Frame>
   );
 };
+
+const TwoStep = ({ error, onSubmit, onSignOut }) => {
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (code) => {
+    setBusy(true);
+    try {
+      await onSubmit(code);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Frame>
+      <div className="flex items-center gap-2 text-[#0b1c30]">
+        <KeyRound size={20} aria-hidden="true" />
+        <h1 className="text-xl font-extrabold">Two-step verification</h1>
+      </div>
+      <p className="text-sm text-slate-600 mt-2 mb-4">Enter the 6-digit code from your authenticator app.</p>
+      <CodeForm onSubmit={submit} busy={busy} error={error} submitLabel="Verify and continue" />
+      <Button variant="ghost" className="w-full mt-2" icon={LogOut} onClick={onSignOut}>Use another account</Button>
+      <p className="text-xs text-slate-500 mt-3">Lost your phone? Ask a Super Admin to reset your two-step verification.</p>
+    </Frame>
+  );
+};
+
+const TwoStepSetup = ({ onDone, onSignOut }) => (
+  <Frame>
+    <div className="flex items-center gap-2 text-[#0b1c30] mb-3">
+      <KeyRound size={20} aria-hidden="true" />
+      <h1 className="text-xl font-extrabold">Set up two-step verification</h1>
+    </div>
+    <SetupPanel required onDone={onDone} />
+    <Button variant="ghost" className="w-full mt-2" icon={LogOut} onClick={onSignOut}>Sign out</Button>
+  </Frame>
+);
+
+const MFA_CODES = new Set(['mfa_required', 'mfa_invalid', 'mfa_locked']);
 
 const NotStaff = ({ message, onSignOut }) => (
   <Frame>
@@ -525,23 +565,33 @@ const AuthGate = () => {
     return () => onSessionLost(null);
   }, [signOutNow]);
 
-  // Records the sign-in (and checks staff access) on the server
-  const startSession = useCallback(async (user, fresh) => {
+  // Records the sign-in (and checks staff access) on the server. With
+  // two-step verification on, the server asks for the code first.
+  const startSession = useCallback(async (user, fresh, mfaCode) => {
     try {
       let profile = null;
 
-      if (!fresh && portalSession.get()) {
+      if (!fresh && !mfaCode && portalSession.get()) {
         profile = await adminFetch('/admin/session', { quiet: true }).catch(() => null);
       }
 
       if (!profile) {
-        profile = await adminFetch('/admin/session', { method: 'POST', quiet: true });
+        profile = await adminFetch('/admin/session', {
+          method: 'POST',
+          quiet: true,
+          ...(mfaCode ? { body: { mfa_code: mfaCode } } : {})
+        });
         portalSession.set(profile.session_token);
       }
 
-      setState({ phase: 'ready', profile, user });
+      // The role needs two-step verification and this account has none yet
+      setState(profile.mfa_enrollment_required
+        ? { phase: 'mfa-setup', profile, user }
+        : { phase: 'ready', profile, user });
     } catch (error) {
-      if (error.code === 'email_unverified') {
+      if (MFA_CODES.has(error.code)) {
+        setState({ phase: 'mfa', user, error: error.code === 'mfa_required' ? '' : error.message });
+      } else if (error.code === 'email_unverified') {
         setState({ phase: 'unverified', user });
       } else if (error.status === 403 || error.status === 409) {
         setState({ phase: 'not-staff', user, message: error.message });
@@ -627,6 +677,20 @@ const AuthGate = () => {
 
   if (state.phase === 'not-staff') {
     return <NotStaff message={state.message} onSignOut={() => signOutNow()} />;
+  }
+
+  if (state.phase === 'mfa') {
+    return (
+      <TwoStep
+        error={state.error}
+        onSubmit={(code) => startSession(state.user, true, code)}
+        onSignOut={() => signOutNow()}
+      />
+    );
+  }
+
+  if (state.phase === 'mfa-setup') {
+    return <TwoStepSetup onDone={() => startSession(state.user, false)} onSignOut={() => signOutNow()} />;
   }
 
   if (state.phase === 'error') {

@@ -235,6 +235,7 @@ def verify(db: Session, booking_id, stage: str, code: str, actor: Actor) -> Book
             _wrong_try(row)
         log_attempt(db, booking_id, stage, "VERIFY", "WRONG_CODE", actor, live[-1],
                     detail="wrong length")
+        _report_lock(db, booking_id, stage, live, actor)
         raise OtpError("WRONG_CODE", _wrong_message(live), 400)
 
     match = None
@@ -248,6 +249,7 @@ def verify(db: Session, booking_id, stage: str, code: str, actor: Actor) -> Book
         for row in live:
             _wrong_try(row)
         log_attempt(db, booking_id, stage, "VERIFY", "WRONG_CODE", actor, live[-1])
+        _report_lock(db, booking_id, stage, live, actor)
         raise OtpError("WRONG_CODE", _wrong_message(live), 400)
 
     match.status = CODE_VERIFIED
@@ -268,6 +270,24 @@ def _wrong_try(row: BookingVerification) -> None:
 
     if row.attempts >= (row.max_attempts or 1):
         row.status = CODE_LOCKED
+
+
+def _report_lock(db: Session, booking_id, stage: str, live: list, actor: Actor) -> None:
+    """Every live code for this step just locked: that many wrong guesses is worth a look."""
+    if not live or any(row.status != CODE_LOCKED for row in live):
+        return
+
+    from app import security_events
+
+    # Saved with the caller's commit, which happens even though the check failed
+    security_events.record(
+        "otp.locked", security_events.WARNING, db=db,
+        facts={"ip_address": actor.ip, "path": f"/jobs/{stage.lower()}/verify", "method": "POST"},
+        email=actor.email,
+        summary=f"The {stage.lower()} code for a booking locked after too many wrong tries",
+        details={"booking_id": booking_id, "stage": stage, "role": actor.role,
+                 "user_id": actor.user_id, "attempts": max(row.attempts or 0 for row in live)},
+    )
 
 
 def _wrong_message(live: list) -> str:

@@ -524,7 +524,20 @@ LAST_FOUR_COLUMNS = {
     ("partner_withdrawals", "account_number"),
 }
 
-SECRET_NAME = re.compile(r"(password|secret|token|api_key|otp|private_key)", re.IGNORECASE)
+SECRET_NAME = re.compile(r"(password|secret|token|api_key|otp|private_key|_hash$|^salt$|_encrypted$)", re.IGNORECASE)
+
+
+def is_hidden_column(table_name: str, column_name: str) -> bool:
+    """
+    Shown masked, so it can't be searched or sorted either: a search for
+    "%12%" or an ordering by the column would give the value away one
+    character at a time.
+    """
+    return (
+        (table_name, column_name) in MASKED_COLUMNS
+        or (table_name, column_name) in LAST_FOUR_COLUMNS
+        or bool(SECRET_NAME.search(column_name))
+    )
 
 
 def table_object(db: Session, name: str) -> Table:
@@ -668,7 +681,10 @@ def database_rows(
     condition = None
 
     if q and q.strip():
-        searchable = [column for column in columns if is_text(column) and column.name not in binary]
+        searchable = [
+            column for column in columns
+            if is_text(column) and column.name not in binary and not is_hidden_column(name, column.name)
+        ]
 
         # IDs aren't text columns, but searching by one is the common case
         searchable += [
@@ -683,7 +699,7 @@ def database_rows(
 
     names = {column.name: column for column in columns}
 
-    if sort in names and sort not in binary:
+    if sort in names and sort not in binary and not is_hidden_column(name, sort):
         order_column = names[sort]
     elif "created_at" in names:
         order_column = names["created_at"]

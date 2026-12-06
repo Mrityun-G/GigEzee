@@ -8,6 +8,7 @@ from uuid import UUID
 from app.auth import current_firebase_claims, current_firebase_uid, token_email
 from app.authz import has_permission, require_self, require_user
 from app.database import get_db
+from app.file_checks import read_checked
 from app.models.booking import Booking
 from app.models.booking_detail import BookingDetail
 from app.models.partner_document import PartnerDocument
@@ -512,24 +513,16 @@ async def upload_my_avatar(
     db: Session = Depends(get_db),
     caller: User = Depends(require_user)
 ):
-    if file.content_type not in AVATAR_TYPES:
-        raise HTTPException(
-            status_code=400,
-            detail="Please upload a JPG, PNG or WebP image."
-        )
+    # Checked by the file's own bytes, read no further than the limit; the
+    # avatar bucket is public, so a script or page labelled as a photo
+    # must never land in it
+    data, content_type = await read_checked(
+        file, MAX_AVATAR_BYTES, AVATAR_TYPES,
+        too_large="Please choose an image under 5MB.",
+        wrong_type="Please upload a JPG, PNG or WebP image.",
+    )
 
-    data = await file.read()
-
-    if not data:
-        raise HTTPException(status_code=400, detail="That file is empty.")
-
-    if len(data) > MAX_AVATAR_BYTES:
-        raise HTTPException(
-            status_code=400,
-            detail="Please choose an image under 5MB."
-        )
-
-    extension = AVATAR_TYPES[file.content_type]
+    extension = AVATAR_TYPES[content_type]
 
     # The name is built here, never taken from the upload: a path sent by
     # the browser could otherwise climb out of the user's own folder.
@@ -543,7 +536,7 @@ async def upload_my_avatar(
             AVATAR_BUCKET,
             path,
             data,
-            content_type=file.content_type
+            content_type=content_type
         )
     except StorageUnavailable as error:
         raise HTTPException(status_code=503, detail=str(error))

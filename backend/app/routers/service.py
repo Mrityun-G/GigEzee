@@ -222,12 +222,11 @@ def get_services_with_partners(
     """
     knows_where = lat is not None and lng is not None
 
-    # Every active service is a tile on the home screen, whether or not
-    # anyone nearby offers it, so the box below narrows which partners
-    # join - it is part of the ON clause, never a WHERE. As a WHERE it
-    # would drop the rows where the outer join produced no partner, and
-    # with them the tiles for every service nobody nearby offers.
-    partner_on = Partner.id == PartnerService.partner_id
+    # Partners in the box around the member (or everyone, without a
+    # position). Applied to the partner query below, never to the
+    # services: every active service is a tile on the home screen,
+    # whether or not anyone nearby offers it.
+    in_box = None
 
     if knows_where:
         # The box has to be wide enough for the furthest-reaching
@@ -248,78 +247,105 @@ def get_services_with_partners(
         )
 
         # Indexed on (latitude, longitude) - see app/main.py
-        partner_on = (
-            partner_on
-            & Partner.latitude.isnot(None)
+        in_box = (
+            Partner.latitude.isnot(None)
             & Partner.longitude.isnot(None)
             & Partner.latitude.between(lat - d_lat, lat + d_lat)
             & Partner.longitude.between(lng - d_lng, lng + d_lng)
         )
 
-    # Services with no partners still come back (outer joins), so the
-    # whole screen is one query
-    rows = (
-        db.query(Service, Partner, User, PartnerService)
-        .outerjoin(
-            PartnerService,
-            (PartnerService.service_id == Service.id)
-            & (PartnerService.is_active == True)
-        )
-        .outerjoin(Partner, partner_on)
-        .outerjoin(User, User.id == Partner.user_id)
+    # Three small queries rather than one services x partners join. A
+    # partner's rating, review count, completion rate and reliability are
+    # each a subquery (models/partner.py); in the join they ran once per
+    # service the partner offers, about 200 ms for 60 partners and the
+    # slowest call in the load test. Here they run once per partner.
+    active_services = (
+        db.query(Service)
         .filter(Service.is_active == True)
         .order_by(Service.sort_order, Service.title)
         .all()
     )
 
-    services = {}
+    partner_query = db.query(Partner, User).join(User, User.id == Partner.user_id)
+    offer_query = (
+        db.query(PartnerService)
+        .join(Partner, Partner.id == PartnerService.partner_id)
+        .filter(
+            PartnerService.is_active == True,
+            PartnerService.service_id.in_([service.id for service in active_services] or [None]),
+        )
+    )
 
-    for service, partner, user, partner_service in rows:
-        entry = services.setdefault(service.id, {
-            **ServiceResponse.model_validate(service).model_dump(),
-            "partners": []
-        })
+    if in_box is not None:
+        partner_query = partner_query.filter(in_box)
+        offer_query = offer_query.filter(in_box)
 
-        # Offline, away (app closed) or suspended partners aren't offered
-        # to customers
-        if not (partner and user and is_bookable(partner, service)):
+    nearby = {partner.id: (partner, user) for partner, user in partner_query.all()}
+    offers_by_service = {}
+
+    for offer in offer_query.all():
+        offers_by_service.setdefault(offer.service_id, []).append(offer)
+
+    # Whether each nearby partner can be offered at all (online with the
+    # app open, not suspended), and how far away they are: once per
+    # partner, not once per service they offer
+    offerable = {}
+
+    for partner_id, (partner, user) in nearby.items():
+        if not (is_present(partner) and can_take_bookings(partner)):
             continue
 
         distance_km = None
 
         if knows_where:
-            distance_km = haversine_km(
-                lat, lng, partner.latitude, partner.longitude
-            )
+            distance_km = haversine_km(lat, lng, partner.latitude, partner.longitude)
 
             # The box is square and generous; this is the real test,
             # against the radius this partner actually set
-            radius_km = (
-                partner.service_radius_km or DEFAULT_SERVICE_RADIUS_KM
-            )
-
-            if distance_km > radius_km:
+            if distance_km > (partner.service_radius_km or DEFAULT_SERVICE_RADIUS_KM):
                 continue
 
-        entry["partners"].append(
-            partner_listing(
-                partner, user, partner_service, service, distance_km
-            )
-        )
+        offerable[partner_id] = (partner, user, distance_km)
 
-    # Nearest first when the member's position is known, best-rated
-    # first when it isn't, then capped either way
-    for entry in services.values():
-        entry["partners"].sort(
-            key=(
-                (lambda p: p["distance_km"])
+    result = []
+
+    for service in active_services:
+        candidates = []
+
+        for offer in offers_by_service.get(service.id, []):
+            found = offerable.get(offer.partner_id)
+
+            if found is None:
+                continue
+
+            partner, user, distance_km = found
+
+            # Services like Child Care are only offered by police-verified partners
+            if service.requires_police_verification and not is_police_verified(partner):
+                continue
+
+            # Nearest first when the member's position is known (on the
+            # distance as shown, to 10 m), best-rated first when it isn't;
+            # the partner id breaks ties, so the order never changes
+            rank = (
+                (round(distance_km, 2), str(partner.id))
                 if knows_where
-                else (lambda p: -(p["rating"] or 0))
+                else (-(partner.rating or 0), str(partner.id))
             )
-        )
-        entry["partners"] = entry["partners"][:per_service]
+            candidates.append((rank, partner, user, offer, distance_km))
 
-    return list(services.values())
+        candidates.sort(key=lambda candidate: candidate[0])
+
+        # The listing is built only for the partners shown
+        result.append({
+            **ServiceResponse.model_validate(service).model_dump(),
+            "partners": [
+                partner_listing(partner, user, offer, service, distance_km)
+                for _, partner, user, offer, distance_km in candidates[:per_service]
+            ],
+        })
+
+    return result
 
 
 @router.get("/{service_id}", response_model=ServiceResponse)

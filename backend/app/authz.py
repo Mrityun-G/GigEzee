@@ -224,20 +224,28 @@ def has_permission(user: User, permission: str) -> bool:
 
 
 def client_ip(request: Optional[Request]) -> Optional[str]:
-    """The caller's address, for the audit trail (Render sits behind a proxy)."""
+    """
+    The caller's address, for the audit trail. Render sits behind a proxy;
+    the address it saw is the trusted one. The first X-Forwarded-For entry
+    is whatever the caller sent, so it is never used (BUG-23).
+    """
     if request is None:
         return None
 
-    forwarded = request.headers.get("X-Forwarded-For", "")
+    from app.rate_limit import client_address
 
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:64]
+    address = client_address(request)
+    return address if address and address != "unknown" else None
 
-    return request.client.host if request.client else None
+
+# What staff can still reach before setting up a required authenticator:
+# their own session and the set-up itself
+MFA_SETUP_PATHS = ("/admin/session", "/admin/session/end")
+MFA_SETUP_PREFIX = "/admin/mfa"
 
 
 def _staff_or_403(user: User, request: Request) -> str:
-    from app import admin_sessions
+    from app import admin_sessions, staff_mfa
 
     role = staff_role(user)
 
@@ -251,6 +259,22 @@ def _staff_or_403(user: User, request: Request) -> str:
             object_session(user), user, request.headers.get(admin_sessions.HEADER)
         )
         user.admin_session_id = session.id
+
+    path = request.url.path
+
+    if (
+        staff_mfa.required_for(role)
+        and path not in MFA_SETUP_PATHS
+        and not path.startswith(MFA_SETUP_PREFIX)
+        and not staff_mfa.is_enabled(staff_mfa.record_for(object_session(user), user.email or ""))
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "mfa_enrollment_required",
+                "message": "Set up two-step verification to continue. Your role requires it.",
+            },
+        )
 
     # Read by app.audit when the endpoint records what this person did
     user.audit_ip = client_ip(request)

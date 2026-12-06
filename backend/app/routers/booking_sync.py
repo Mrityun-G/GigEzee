@@ -2,13 +2,13 @@ import logging
 import math
 import re
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 from typing import Literal, Optional, Union
 from uuid import UUID
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app import lifecycle
 from app.app_config import setting
@@ -196,6 +196,13 @@ CARE_TITLE = re.compile(r"child|baby|nanny|sitter", re.IGNORECASE)
 # Rupees of slack between the app's bill and the catalog, for rounding
 PRICE_TOLERANCE = 1.0
 
+# Statuses only the partner's side reports. A customer's phone mirrors them
+# once the partner's own sync has recorded them, but can't set them first.
+PARTNER_OWNED_STATUSES = ("ACCEPTED", "IN_PROGRESS", "DECLINED")
+
+# How far in the past a customer may date a booking (phone clocks drift)
+BACKDATE_MINUTES = 30
+
 
 def is_care_service(service: Service) -> bool:
     return (service.tag or "").lower() == "care" or bool(CARE_TITLE.search(service.title or ""))
@@ -225,7 +232,54 @@ def lowest_bill(db: Session, service: Service, partner: Partner, duration_minute
     return price + setting("trust_fee")
 
 
-def create_booking_record(db: Session, data: BookingSync, caller: Optional[User] = None):
+def device_booking_time(proposed: Optional[datetime], fallback: Optional[datetime] = None) -> Optional[datetime]:
+    """
+    A booking time a phone sent. A booking can't be dated well into the
+    past: a backdated "accepted" job would look overdue at once and the
+    sweeper would penalise its partner for it. The live order's time can be
+    written by the customer's phone, so this holds for the partner's sync
+    too. Too old gives `fallback` (now for a new booking, the time already
+    recorded for an existing one).
+    """
+    if proposed is None:
+        return fallback
+
+    earliest = datetime.utcnow() - timedelta(minutes=BACKDATE_MINUTES)
+
+    if proposed < earliest:
+        return fallback if fallback is not None else datetime.utcnow()
+
+    return proposed
+
+
+def check_customer_may_book(db: Session, caller: User, partner: Partner, request=None) -> None:
+    """A customer's own new booking: rate cap, and a partner who can take it."""
+    from app import security_events
+    from app.escalations import can_take_bookings
+
+    since = datetime.utcnow() - timedelta(hours=1)
+    recent = db.query(Booking).filter(Booking.user_id == caller.id, Booking.created_at >= since).count()
+    cap = int(setting("max_bookings_per_hour"))
+
+    if recent >= cap:
+        security_events.record(
+            "booking.rate_exceeded", security_events.WARNING, request=request, user=caller,
+            summary=f"Tried to make more than {cap} bookings in an hour",
+            details={"bookings_last_hour": recent, "cap": cap},
+        )
+        raise HTTPException(
+            status_code=429,
+            detail="You've made a lot of bookings in the last hour. Please wait a while before booking again.",
+        )
+
+    if not can_take_bookings(partner):
+        raise HTTPException(
+            status_code=409,
+            detail="This partner can't take bookings right now. Please choose another partner.",
+        )
+
+
+def create_booking_record(db: Session, data: BookingSync, caller: Optional[User] = None, request=None):
     user = resolve_customer(db, data.customer_id)
 
     if not user:
@@ -270,16 +324,33 @@ def create_booking_record(db: Session, data: BookingSync, caller: Optional[User]
                 detail="The price of this service has changed. Please go back and book again."
             )
 
+    booking_time = (
+        parse_timestamp(data.scheduled_at)
+        or parse_timestamp(data.created_at)
+        or datetime.utcnow()
+    )
+    status = booking_status_for(data)
+
+    # The customer's own phone recording their booking. Accepting, starting
+    # or declining is the partner's to report: a booking the customer
+    # records always starts as a request, whatever status it claims, and
+    # can't be backdated. Otherwise anyone could plant "accepted" jobs on a
+    # partner that the sweeper would penalise them for not starting.
+    if caller is not None:
+        booking_time = device_booking_time(booking_time, datetime.utcnow())
+
+    if caller is not None and user.id == caller.id and not has_permission(caller, "bookings"):
+        check_customer_may_book(db, caller, partner, request)
+
+        if status in PARTNER_OWNED_STATUSES:
+            status = "PENDING"
+
     booking = Booking(
         user_id=user.id,
         partner_id=partner.id,
         service_id=service.id,
-        booking_time=(
-            parse_timestamp(data.scheduled_at)
-            or parse_timestamp(data.created_at)
-            or datetime.utcnow()
-        ),
-        status=booking_status_for(data),
+        booking_time=booking_time,
+        status=status,
         address=data.address,
         latitude=data.latitude,
         longitude=data.longitude,
@@ -509,7 +580,7 @@ def sync_role(db: Session, caller: Optional[User], booking: Booking) -> str:
     return STAFF
 
 
-def apply_sync(db: Session, data: BookingSync, caller: Optional[User] = None) -> Booking:
+def apply_sync(db: Session, data: BookingSync, caller: Optional[User] = None, request=None) -> Booking:
     # Both phones sync the same order at once; the row lock makes the second
     # wait for the first, so a rating or an extra part is never added twice
     detail = db.query(BookingDetail).filter(
@@ -523,7 +594,7 @@ def apply_sync(db: Session, data: BookingSync, caller: Optional[User] = None) ->
             Booking.id == detail.booking_id
         ).with_for_update().first()
     else:
-        booking, detail = create_booking_record(db, data, caller)
+        booking, detail = create_booking_record(db, data, caller, request)
 
     role = sync_role(db, caller, booking)
 
@@ -542,9 +613,24 @@ def apply_sync(db: Session, data: BookingSync, caller: Optional[User] = None) ->
     ):
         detail.verification_mode = lifecycle.SERVER_MODE
 
-    booking.status = allowed_status(db, booking, detail, booking_status_for(data))
+    proposed_status = booking_status_for(data)
+
+    # The customer's phone can't be first to say the partner accepted,
+    # started or declined (see PARTNER_OWNED_STATUSES); it keeps whatever
+    # the partner's own sync recorded
+    if (
+        role == CUSTOMER
+        and proposed_status in PARTNER_OWNED_STATUSES
+        and proposed_status != booking.status
+    ):
+        proposed_status = booking.status
+
+    booking.status = allowed_status(db, booking, detail, proposed_status)
 
     scheduled_at = parse_timestamp(data.scheduled_at)
+
+    if scheduled_at and role in (CUSTOMER, PARTNER):
+        scheduled_at = device_booking_time(scheduled_at)
 
     if scheduled_at:
         booking.booking_time = scheduled_at
@@ -877,19 +963,20 @@ def require_order_party(db: Session, caller: User, data: BookingSync) -> None:
 @router.post("/sync")
 def sync_booking(
     data: BookingSync,
+    request: Request,
     db: Session = Depends(get_db),
     caller: User = Depends(require_user)
 ):
     require_order_party(db, caller, data)
 
     try:
-        booking = apply_sync(db, data, caller)
+        booking = apply_sync(db, data, caller, request)
         db.commit()
     except IntegrityError:
         # Both devices synced a new order at the same moment; the other
         # request created it, so apply this update to that record
         db.rollback()
-        booking = apply_sync(db, data, caller)
+        booking = apply_sync(db, data, caller, request)
         db.commit()
 
     return {

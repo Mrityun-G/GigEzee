@@ -18,6 +18,7 @@ from app.authz import (
 )
 from app.database import get_db
 from app.escalations import is_deactivated, is_suspended
+from app.file_checks import read_checked, safe_file_name
 from app.presence import is_present, mark_seen
 from app.firebase_rtdb import link_partner_owner
 from app.models.partner import Partner
@@ -149,29 +150,17 @@ def get_partner_or_404(db: Session, identifier: UUID) -> Partner:
     return partner
 
 
-async def read_document_upload(file: UploadFile) -> bytes:
-    """The file's bytes, once it's a PDF or image of an allowed size."""
-    if file.content_type not in ALLOWED_CERTIFICATE_TYPES:
-        raise HTTPException(
-            status_code=400,
-            detail="Upload a PDF, JPG or PNG file"
-        )
-
-    data = await file.read()
-
-    if not data:
-        raise HTTPException(
-            status_code=400,
-            detail="The uploaded file is empty"
-        )
-
-    if len(data) > MAX_CERTIFICATE_BYTES:
-        raise HTTPException(
-            status_code=400,
-            detail="File must be 5 MB or smaller"
-        )
-
-    return data
+async def read_document_upload(file: UploadFile) -> tuple:
+    """
+    (bytes, content type) once the file is a PDF or image of an allowed
+    size - checked by its contents, not its label. The type returned is the
+    one found in the bytes; that is what gets stored and served.
+    """
+    return await read_checked(
+        file, MAX_CERTIFICATE_BYTES, ALLOWED_CERTIFICATE_TYPES,
+        too_large="File must be 5 MB or smaller",
+        wrong_type="Upload a PDF, JPG, PNG or WebP file",
+    )
 
 
 def document_file_response(document: PartnerDocument) -> Response:
@@ -222,7 +211,7 @@ async def upload_police_certificate(
 ):
     partner = require_own_partner(db, caller, identifier)
 
-    data = await read_document_upload(file)
+    data, content_type = await read_document_upload(file)
 
     # One certificate per partner; a new upload replaces the old one
     document = db.query(PartnerDocument).filter(
@@ -237,8 +226,8 @@ async def upload_police_certificate(
         )
         db.add(document)
 
-    document.file_name = file.filename or "police-certificate"
-    document.content_type = file.content_type
+    document.file_name = safe_file_name(file.filename, "police-certificate")
+    document.content_type = content_type
     document.data = data
     document.uploaded_at = datetime.utcnow()
 
@@ -352,7 +341,7 @@ async def upload_id_document(
 ):
     document_type = id_document_type(kind)
     partner = require_own_partner(db, caller, identifier)
-    data = await read_document_upload(file)
+    data, content_type = await read_document_upload(file)
 
     # One of each; a new upload replaces the old one
     document = db.query(PartnerDocument).filter(
@@ -367,8 +356,8 @@ async def upload_id_document(
         )
         db.add(document)
 
-    document.file_name = file.filename or kind
-    document.content_type = file.content_type
+    document.file_name = safe_file_name(file.filename, kind)
+    document.content_type = content_type
     document.data = data
     document.uploaded_at = datetime.utcnow()
     db.flush()

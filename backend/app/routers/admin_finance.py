@@ -735,6 +735,13 @@ def approve_refund(
     booking = db.get(Booking, refund.booking_id)
     detail = db.get(BookingDetail, refund.booking_id)
 
+    # Four eyes on money going out, once a Super Admin turns it on (BUG-26)
+    if setting("refund_second_approver") >= 1 and (refund.requested_by or "").lower() == staff_email(admin):
+        raise HTTPException(
+            status_code=403,
+            detail="You raised this refund, so someone else must approve it.",
+        )
+
     # Checked again: another refund may have been sent since this was raised
     if float(refund.amount) > refundable(db, booking, detail, exclude_id=refund.id) + 0.001:
         raise HTTPException(status_code=409, detail="Other refunds have used up this payment.")

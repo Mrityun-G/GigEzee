@@ -62,7 +62,17 @@ def is_deactivated(partner: Partner) -> bool:
 
 def can_take_bookings(partner: Partner) -> bool:
     # Neither suspended for strikes nor removed by GigEzee
-    return not is_suspended(partner) and not is_deactivated(partner)
+    if is_suspended(partner) or is_deactivated(partner):
+        return False
+
+    # Once GigEzee requires it, only partners whose ID check was approved
+    # (BUG-15); off by default until existing partners are verified
+    from app.app_config import setting
+
+    if setting("require_verified_partner") >= 1:
+        return (getattr(partner, "id_check_status", None) or "").upper() == "VERIFIED"
+
+    return True
 
 
 def refresh_suspension(db: Session, partner: Partner, new_strike: bool):

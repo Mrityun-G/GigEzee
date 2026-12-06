@@ -1,7 +1,11 @@
+import logging
+
 import requests
 from fastapi import HTTPException
 
 from app.config import NO_LIVE_SERVICES, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET
+
+logger = logging.getLogger(__name__)
 
 
 # Payments and transfers are on /v1; Route linked accounts are on /v2
@@ -48,9 +52,13 @@ def razorpay_request(
 
     if not response.ok:
         try:
-            message = response.json()["error"]["description"]
+            message = str(response.json()["error"]["description"])[:300]
         except (ValueError, KeyError, TypeError):
-            message = response.text
+            # Not Razorpay's JSON error (a proxy page, an outage): the raw
+            # text goes to the log, not to whoever made the request
+            logger.warning("Razorpay %s %s answered %s: %s", method, path, response.status_code,
+                           response.text[:500])
+            message = f"unexpected answer ({response.status_code})"
 
         # Razorpay hasn't switched on Route (partner payouts) for the
         # GigEzee account yet; this is on GigEzee's side, not the partner's

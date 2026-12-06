@@ -46,6 +46,12 @@ _env_legacy = _setting
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
+# "production" on the live server. It turns missing essential settings into
+# a refusal to start (configuration_problems below), switches off the
+# public API docs and stops allowing any localhost port as an origin.
+ENVIRONMENT = (os.getenv("GIGEZEE_ENV") or "development").strip().lower()
+IS_PRODUCTION = ENVIRONMENT == "production"
+
 # Set by the test runner (tests/run-all.mjs). backend/.env holds the live
 # Firebase, Razorpay and Supabase keys, and some of them are read straight
 # from the file; with this on, nothing reaches a live service whatever the
@@ -242,3 +248,63 @@ ESCALATION_SWEEP_MINUTES = _env_number("GIGEZEE_ESCALATION_SWEEP_MINUTES", 10)
 # phone off, out of signal) is hidden from customers until it does. The
 # app checks in every minute while open, so this allows for a few misses.
 PARTNER_PRESENCE_MINUTES = _env_number("GIGEZEE_PARTNER_PRESENCE_MINUTES", 5)
+
+
+# ---------------------------------------------------------
+# Start-up check of the environment
+# ---------------------------------------------------------
+
+ERROR = "error"
+WARNING = "warning"
+
+
+def configuration_problems() -> list:
+    """
+    [(level, message)] for settings that are missing or unsafe. Messages
+    name settings, never their values. In production (GIGEZEE_ENV=production)
+    any "error" stops the server from starting: a server that can't verify
+    payments or sign-ins should fail loudly at deploy time, not quietly on
+    a customer's payment.
+    """
+    problems = []
+
+    def need(condition: bool, level: str, message: str) -> None:
+        if not condition:
+            problems.append((level, message))
+
+    strict = ERROR if IS_PRODUCTION else WARNING
+
+    need(bool(DATABASE_URL), ERROR, "DATABASE_URL is not set: the server has no database.")
+
+    secret = (os.getenv("GIGEZEE_SECRET_KEY") or "").strip()
+    need(len(secret) >= 32, strict,
+         "GIGEZEE_SECRET_KEY is missing or shorter than 32 characters. It signs evidence links and "
+         "hashes verification codes; set it to a long random value.")
+
+    need(bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET), strict,
+         "RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are not set: online payments can't be taken or verified.")
+
+    need(bool((os.getenv("RAZORPAY_WEBHOOK_SECRET") or "").strip()), strict,
+         "RAZORPAY_WEBHOOK_SECRET is not set: Razorpay webhooks are refused, so a payment confirmed only "
+         "by Razorpay (the app closed mid-payment) is never recorded.")
+
+    need(bool(firebase_project_id()), ERROR,
+         "FIREBASE_PROJECT_ID (or VITE_FIREBASE_PROJECT_ID) is not set: no sign-in can be verified.")
+
+    if IS_PRODUCTION:
+        need(bool(ALLOWED_ORIGINS), ERROR,
+             "ALLOWED_ORIGINS is empty: browsers on the deployed web app and admin portal can't call the API.")
+        need(not RAZORPAY_TEST_MODE, WARNING,
+             "Razorpay is in test mode (rzp_test_ key) on a production server: no real money is collected.")
+        need(not FAKE_AI, WARNING, "GIGEZEE_FAKE_AI is on in production: diagnoses are canned text.")
+        need(all(origin.startswith("https://") for origin in ALLOWED_ORIGINS), WARNING,
+             "ALLOWED_ORIGINS includes a non-https address.")
+
+    need(bool(ADMIN_EMAILS), WARNING,
+         "GIGEZEE_ADMIN_EMAILS is empty: nobody is a Super Admin, so staff can't be managed.")
+
+    need(bool(env_setting("FIREBASE_SERVICE_ACCOUNT", "GOOGLE_APPLICATION_CREDENTIALS")), WARNING,
+         "FIREBASE_SERVICE_ACCOUNT is not set: phone bookings, cash confirmations and partner links "
+         "to the live booking database are off.")
+
+    return problems

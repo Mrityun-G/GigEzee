@@ -76,6 +76,9 @@ TestSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 # Settings come from this database, loaded once and kept warm (one shared
 # in-memory connection: see the note in test_marketplace.py)
 app_config.SessionLocal = TestSession
+import app.security_events as _security_events
+_security_events.SessionLocal = TestSession
+_security_events.WRITE_IN_BACKGROUND = False
 app_config.CACHE_SECONDS = 10 ** 9
 _forget = app_config.forget_cached_values
 
@@ -466,7 +469,9 @@ changes = []
 for method, path, _ in ROUTES:
     if method == "GET" or not path.startswith(("/admin", "/payouts/admin", "/services/", "/emergency/", "/ivr/simulate")):
         continue
-    if path in ("/admin/session", "/admin/session/end"):
+    # Self-service on the caller's own account: signing out, and setting up
+    # their own two-step verification
+    if path in ("/admin/session", "/admin/session/end") or path.startswith("/admin/mfa/"):
         continue
     url = __import__("re").sub(r"\{[^}]+\}", str(uuid.uuid4()), path)
     r = client.request(method, url, json={}, headers=VIEW_HDR)
