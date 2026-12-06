@@ -692,7 +692,7 @@ export const BookingScreen = () => {
   const hasSelectedService = Boolean(activeService);
 
   return (
-    <div className="flex-1 flex flex-col relative w-full bg-[#f8f9ff] min-h-screen">
+    <div className="flex-1 flex flex-col relative w-full bg-[#f8f9ff]">
       {/* Header */}
       <header className="sticky top-0 inset-x-0 z-40 bg-[#f8f9ff]/90 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)] border-b border-slate-100">
         <div className="h-16 px-4 flex items-center justify-between gap-2">

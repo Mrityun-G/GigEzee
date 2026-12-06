@@ -359,10 +359,13 @@ export const AuthScreen = () => {
     : 'bg-gradient-to-b from-[#fff3ea] via-[#f8f9ff] to-[#f8f9ff]';
 
   return (
-    <div className={`flex-1 flex flex-col relative w-full ${themeBg}`}>
+    // overflow-x-clip: the glows below spill past the screen edge, which
+    // made the page 8px wider than the phone. clip (not hidden) keeps the
+    // sticky header working.
+    <div className={`flex-1 flex flex-col relative w-full overflow-x-clip ${themeBg}`}>
       <SubHeader title={isSignup ? `${c.title} Sign Up` : `${c.title} Log In`} backScreen="welcome" backTab="home" />
 
-      <main className={`flex-1 flex flex-col relative w-full pb-10 px-4 pt-5 space-y-4 ${themeBg}`}>
+      <main className={`flex-1 flex flex-col relative w-full tab:max-w-[600px] tab:mx-auto pb-10 px-4 pt-5 tab:pt-10 space-y-4 ${themeBg}`}>
         {/* Decorative hero */}
         <div className="relative flex flex-col items-center text-center gap-3 mb-1 pt-2 pb-1">
           <div

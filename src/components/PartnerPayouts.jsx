@@ -314,12 +314,12 @@ export const PartnerPayouts = ({ setupOpen, onSetupOpenChange, refreshKey = 0 })
           </div>
 
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-bold text-[#0b1c30] truncate">
+            <p className="text-xs font-bold text-[#0b1c30] leading-snug [overflow-wrap:anywhere]">
               {account.bank_last4
                 ? `${account.beneficiary_name} · A/c ••••${account.bank_last4}`
                 : 'No bank account yet'}
             </p>
-            <p className="text-[11px] text-slate-500 truncate">
+            <p className="text-[11px] text-slate-500 leading-snug mt-0.5">
               {account.note || accountStatus.label}
             </p>
           </div>

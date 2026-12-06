@@ -230,9 +230,9 @@ export const ChatModal = () => {
         aria-label={`Chat with ${partnerName}`}
         className="
           relative z-[10000]
-          w-full
+          w-full tab:max-w-[640px]
           bg-[#f8f9ff]
-          h-[88%]
+          h-[88%] tab:h-[85%]
           max-h-full
           rounded-t-[32px]
           shadow-2xl

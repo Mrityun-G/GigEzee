@@ -21,7 +21,7 @@ export const OfflineModeScreen = () => {
   const steps = appContent.offline_steps?.length ? appContent.offline_steps : DEFAULT_STEPS;
 
   return (
-    <div className="flex-1 flex flex-col w-full bg-[#f8f9ff] min-h-screen">
+    <div className="flex-1 flex flex-col w-full bg-[#f8f9ff]">
       <header className="flex h-16 items-center gap-2 border-b border-slate-100 bg-white px-4 shrink-0">
         <button
           type="button"

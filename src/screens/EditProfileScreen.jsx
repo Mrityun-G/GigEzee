@@ -190,7 +190,7 @@ export const EditProfileScreen = () => {
   };
 
   return (
-    <div className="flex-1 flex flex-col relative w-full bg-[#f8f9ff] min-h-screen">
+    <div className="flex-1 flex flex-col relative w-full bg-[#f8f9ff]">
 
       <SubHeader title="Edit Profile" />
 
