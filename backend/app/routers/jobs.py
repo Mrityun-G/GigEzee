@@ -7,6 +7,10 @@ verification mode (booking_details.verification_mode = SERVER).
     customer POST /jobs/{order}/arrival/code       show my arrival code
     partner  POST /jobs/{order}/arrival/verify     enter the customer's code
     partner  POST /jobs/{order}/evidence           before/during/after photos
+    both     GET  /jobs/{order}/evidence           the files, by short-lived link
+    uploader PATCH/DELETE /jobs/{order}/evidence/{id}
+                                                   relabel or take back a file
+                                                   while its stage is open
     partner  POST /jobs/{order}/start              needs arrival + before photos
     partner  POST /jobs/{order}/completion/request needs after photos + notes
     customer POST /jobs/{order}/completion/code    show my completion code
@@ -139,7 +143,12 @@ def otp_failure(db: Session, error: otp.OtpError) -> HTTPException:
 def evidence_counts(db: Session, booking_id) -> dict:
     rows = (
         db.query(ServiceEvidence.stage, func.count(ServiceEvidence.id))
-        .filter(ServiceEvidence.booking_id == booking_id, ServiceEvidence.uploader_role == PARTNER)
+        .filter(
+            ServiceEvidence.booking_id == booking_id,
+            ServiceEvidence.uploader_role == PARTNER,
+            # A file the partner took back doesn't count towards the minimum
+            ServiceEvidence.withdrawn_at.is_(None),
+        )
         .group_by(ServiceEvidence.stage)
         .all()
     )
@@ -790,7 +799,7 @@ def store_evidence(
     return row
 
 
-def evidence_item(row: ServiceEvidence, with_link: bool = True) -> dict:
+def evidence_item(row: ServiceEvidence, with_link: bool = True, can_edit: bool = False) -> dict:
     return {
         "id": row.id,
         "stage": row.stage,
@@ -805,9 +814,67 @@ def evidence_item(row: ServiceEvidence, with_link: bool = True) -> dict:
         "has_location": row.latitude is not None,
         "captured_at": lifecycle.stamp(row.captured_at),
         "created_at": lifecycle.stamp(row.created_at),
+        "edited": row.edited_at is not None,
         "purged": row.purged_at is not None,
+        # Whether the caller may still relabel or take back this file
+        "can_edit": can_edit,
         "url": evidence_store.signed_url(row) if with_link else None,
     }
+
+
+# Complaint files and staff files are never changed by the apps
+EDITABLE_STAGES = (BEFORE, DURING, AFTER)
+
+
+def change_window(job: Job, row: ServiceEvidence, db: Session) -> None:
+    """
+    Whether the caller may relabel or take back this file now: only their
+    own file, on a job stage that is still open, and only before staff
+    have looked at it. Once work starts the before-work files are fixed;
+    once the completion code is asked for, so are the rest.
+    """
+    if row.uploaded_by_user_id != job.caller.id:
+        raise HTTPException(status_code=403, detail="Only the person who added this file can change it.")
+
+    if row.withdrawn_at is not None or row.purged_at is not None:
+        raise HTTPException(status_code=404, detail="This file has already been removed.")
+
+    if row.stage not in EDITABLE_STAGES:
+        raise HTTPException(status_code=409, detail="Files added to a complaint can't be changed.")
+
+    if row.status != PENDING_REVIEW:
+        raise HTTPException(status_code=409, detail="GigEzee has already reviewed this file, so it can't be changed.")
+
+    try:
+        evidence_window(job, row.stage, db)
+    except HTTPException:
+        raise HTTPException(status_code=409, detail="This part of the job is over, so its files can't be changed.")
+
+    if row.stage in (DURING, AFTER) and job.report.completion_requested_at is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="You've asked for the completion code, so these files can't be changed.",
+        )
+
+
+def may_change(job: Job, row: ServiceEvidence, db: Session) -> bool:
+    try:
+        change_window(job, row, db)
+    except HTTPException:
+        return False
+    return True
+
+
+def own_evidence(db: Session, job: Job, evidence_id: str) -> ServiceEvidence:
+    from app.admin_common import as_uuid
+
+    key = as_uuid(evidence_id)
+    row = db.get(ServiceEvidence, key) if key else None
+
+    if row is None or row.booking_id != job.booking.id:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    return row
 
 
 @router.post("/jobs/{order_id}/evidence")
@@ -877,22 +944,88 @@ async def upload_evidence(
 
     db.commit()
 
-    return {"evidence": evidence_item(row), "state": state(db, job)}
+    return {"evidence": evidence_item(row, can_edit=may_change(job, row, db)), "state": state(db, job)}
 
 
 @router.get("/jobs/{order_id}/evidence")
 def list_evidence(order_id: str, caller: User = Depends(require_user), db: Session = Depends(get_db)):
-    """The booking's evidence for its customer and partner."""
+    """The booking's evidence for its customer and partner (not files taken back)."""
     job = load_job(db, order_id, caller)
     rows = (
         db.query(ServiceEvidence)
-        .filter(ServiceEvidence.booking_id == job.booking.id)
+        .filter(ServiceEvidence.booking_id == job.booking.id, ServiceEvidence.withdrawn_at.is_(None))
         .order_by(ServiceEvidence.created_at.asc())
         .all()
     )
     db.commit()
 
-    return {"items": [evidence_item(row) for row in rows], "state": state(db, job)}
+    return {
+        "items": [evidence_item(row, can_edit=may_change(job, row, db)) for row in rows],
+        "state": state(db, job),
+    }
+
+
+class EvidenceEdit(BaseModel):
+    category: Optional[str] = Field(default=None, min_length=2, max_length=40)
+    notes: Optional[str] = Field(default=None, max_length=2000)
+
+
+@router.patch("/jobs/{order_id}/evidence/{evidence_id}")
+def edit_evidence(
+    order_id: str,
+    evidence_id: str,
+    data: EvidenceEdit,
+    caller: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """The uploader changes what a file shows or its note. The file itself never changes."""
+    job = load_job(db, order_id, caller, lock=True)
+    row = own_evidence(db, job, evidence_id)
+    change_window(job, row, db)
+
+    if data.category is not None and data.category not in EVIDENCE_CATEGORIES[row.stage]:
+        raise HTTPException(status_code=422, detail="Pick what this photo shows.")
+
+    changed = False
+
+    if data.category is not None and data.category != row.category:
+        row.category = data.category
+        changed = True
+
+    if data.notes is not None:
+        notes = data.notes.strip()[:2000] or None
+        if notes != row.notes:
+            row.notes = notes
+            changed = True
+
+    if changed:
+        row.edited_at = datetime.utcnow()
+
+    db.commit()
+
+    return {"evidence": evidence_item(row, can_edit=may_change(job, row, db)), "state": state(db, job)}
+
+
+@router.delete("/jobs/{order_id}/evidence/{evidence_id}")
+def withdraw_evidence(
+    order_id: str,
+    evidence_id: str,
+    caller: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """
+    The uploader takes a file back (a blurred or wrong photo). It stops
+    counting and showing in the apps; the file and its record are kept,
+    and staff see it marked as removed.
+    """
+    job = load_job(db, order_id, caller, lock=True)
+    row = own_evidence(db, job, evidence_id)
+    change_window(job, row, db)
+
+    row.withdrawn_at = datetime.utcnow()
+    db.commit()
+
+    return {"state": state(db, job)}
 
 
 @router.get("/evidence/{evidence_id}/file")

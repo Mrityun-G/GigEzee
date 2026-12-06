@@ -967,5 +967,109 @@ check("legacy bookings: server codes aren't used", client.post(f"/jobs/{LEGACY}/
 r = client.get("/config")
 check("config tells the app whether server codes are on", "server_otp" in r.json() and "evidence_min_before" in r.json())
 
+# =========================================================
+# Saved evidence: the partner sees, relabels and takes back their files
+# while the stage is open; staff still see everything
+# =========================================================
+EDIT = "ord-server-edit"
+sync(EDIT, "PENDING", 1, "cust-uid")
+sync(EDIT, "ACCEPTED", 2, "partner-uid")
+EDIT_BOOKING = booking_of(EDIT)[0].id
+as_user("partner-uid")
+client.post(f"/jobs/{EDIT}/arrival/request")
+as_user("cust-uid")
+edit_code = client.post(f"/jobs/{EDIT}/arrival/code").json()["code"]
+as_user("partner-uid")
+r = client.post(f"/jobs/{EDIT}/arrival/verify", json={"code": edit_code})
+check("evidence edits: arrival verified on a fresh job", r.status_code == 200, r.text)
+
+r = upload(EDIT, "BEFORE", "PROBLEM", notes="Blurry one")
+WRONG = r.json()["evidence"]["id"]
+check("a new file tells the partner they can still change it", r.json()["evidence"]["can_edit"] is True, r.text)
+KEEP = upload(EDIT, "BEFORE", "AFFECTED_AREA", PNG, "image/png").json()["evidence"]["id"]
+
+r = client.patch(f"/jobs/{EDIT}/evidence/{WRONG}", json={"category": "DAMAGED_EQUIPMENT", "notes": "  Burnt wire  "})
+item = r.json().get("evidence", {})
+check("the partner relabels a saved photo and changes its note",
+      r.status_code == 200 and item["category"] == "DAMAGED_EQUIPMENT" and item["notes"] == "Burnt wire" and item["edited"],
+      r.text)
+r = client.patch(f"/jobs/{EDIT}/evidence/{WRONG}", json={"category": "FINAL_RESULT"})
+check("a label from another stage is refused", r.status_code == 422, r.text)
+r = client.patch(f"/jobs/{EDIT}/evidence/{uuid.uuid4()}", json={"notes": "x"})
+check("an unknown file is not found", r.status_code == 404, r.text)
+
+as_user("cust-uid")
+check("the customer can't change the partner's file",
+      client.patch(f"/jobs/{EDIT}/evidence/{WRONG}", json={"notes": "fake"}).status_code == 403)
+check("...or remove it", client.delete(f"/jobs/{EDIT}/evidence/{WRONG}").status_code == 403)
+as_user("stranger-uid")
+check("a stranger can't remove it", client.delete(f"/jobs/{EDIT}/evidence/{WRONG}").status_code == 403)
+
+as_user("partner-uid")
+r = client.delete(f"/jobs/{EDIT}/evidence/{WRONG}")
+check("the partner removes a wrong photo, and it stops counting",
+      r.status_code == 200 and r.json()["state"]["evidence"]["BEFORE"] == 1, r.text)
+r = client.get(f"/jobs/{EDIT}/evidence")
+check("...and stops showing in the apps", [i["id"] for i in r.json()["items"]] == [KEEP], r.text[:300])
+with TestSession() as s:
+    removed = s.get(ServiceEvidence, uuid.UUID(WRONG))
+    kept_bytes = evidence_store.read_blob(s, removed)
+check("...but the file and its record are kept",
+      removed.withdrawn_at is not None and kept_bytes == JPEG and removed.category == "DAMAGED_EQUIPMENT")
+check("removing it twice is refused", client.delete(f"/jobs/{EDIT}/evidence/{WRONG}").status_code == 404)
+check("a removed file can't be edited",
+      client.patch(f"/jobs/{EDIT}/evidence/{WRONG}", json={"notes": "x"}).status_code == 404)
+
+client.delete(f"/jobs/{EDIT}/evidence/{KEEP}")
+r = client.post(f"/jobs/{EDIT}/start", json={"inspection_notes": "Wire burnt"})
+check("with every before-work photo removed, work can't start", r.status_code == 409, r.text)
+NEW_BEFORE = upload(EDIT, "BEFORE", "PROBLEM").json()["evidence"]["id"]
+r = client.post(f"/jobs/{EDIT}/start", json={"inspection_notes": "Wire burnt"})
+check("a new photo lets work start", r.status_code == 200 and r.json()["started_at"], r.text)
+r = client.patch(f"/jobs/{EDIT}/evidence/{NEW_BEFORE}", json={"notes": "changed later"})
+check("before-work files are locked once work starts", r.status_code == 409, r.text)
+check("...and can't be removed", client.delete(f"/jobs/{EDIT}/evidence/{NEW_BEFORE}").status_code == 409)
+r = client.get(f"/jobs/{EDIT}/evidence")
+check("the list says which files are locked",
+      [i["can_edit"] for i in r.json()["items"] if i["id"] == NEW_BEFORE] == [False], r.text[:300])
+
+REVIEWED = upload(EDIT, "DURING", "REPAIR_PROCESS").json()["evidence"]["id"]
+r = client.post(f"/admin/evidence/{REVIEWED}/review", json={"action": "APPROVE"},
+                headers=staff("support-uid", "support@gigezee.in"))
+check("staff approve a during-work photo", r.status_code == 200, r.text)
+as_user("partner-uid")
+r = client.patch(f"/jobs/{EDIT}/evidence/{REVIEWED}", json={"notes": "after review"})
+check("a file staff have reviewed is locked", r.status_code == 409 and "reviewed" in r.text, r.text)
+
+AFTER_ID = upload(EDIT, "AFTER", "FINAL_RESULT").json()["evidence"]["id"]
+r = client.post(f"/jobs/{EDIT}/completion/request", json={"completion_notes": "Rewired the socket"})
+check("completion is requested", r.status_code == 200, r.text)
+check("after-work files are locked once the completion code is asked for",
+      client.delete(f"/jobs/{EDIT}/evidence/{AFTER_ID}").status_code == 409)
+
+r = client.get(f"/admin/evidence/bookings/{EDIT_BOOKING}", headers=hdr("support-uid"))
+staff_before = {i["id"]: i for i in r.json()["evidence"]["BEFORE"]} if r.status_code == 200 else {}
+check("staff still see removed files, marked as removed and edited",
+      len(staff_before) == 3 and staff_before[WRONG]["withdrawn_at"] and staff_before[WRONG]["edited_at"]
+      and staff_before[KEEP]["withdrawn_at"] and not staff_before[NEW_BEFORE]["withdrawn_at"], r.text[:400])
+r = client.get(f"/admin/bookings/{EDIT_BOOKING}/timeline", headers=hdr("support-uid"))
+titles = [e.get("title", "") for e in r.json().get("events", [])]
+check("the booking timeline shows the edit and the removals",
+      sum("removed by the uploader" in t for t in titles) == 2 and any("note changed" in t for t in titles), titles)
+for evidence_id in (NEW_BEFORE, AFTER_ID):
+    r = client.post(f"/admin/evidence/{evidence_id}/review", json={"action": "APPROVE"}, headers=hdr("support-uid"))
+with TestSession() as s:
+    removed_statuses = {s.get(ServiceEvidence, uuid.UUID(i)).status for i in (WRONG, KEEP)}
+check("removed files don't hold the booking in review",
+      r.status_code == 200 and r.json()["booking_evidence_status"] == "APPROVED"
+      and removed_statuses == {"PENDING_REVIEW"}, (r.text[:200], removed_statuses))
+r = client.post(f"/admin/evidence/bookings/{EDIT_BOOKING}/review", json={"action": "APPROVE_ALL"},
+                headers=hdr("support-uid"))
+with TestSession() as s:
+    removed_statuses = {s.get(ServiceEvidence, uuid.UUID(i)).status for i in (WRONG, KEEP)}
+check("'approve all' leaves removed files alone",
+      r.status_code == 200 and r.json()["evidence_status"] == "APPROVED" and removed_statuses == {"PENDING_REVIEW"},
+      (r.text[:200], removed_statuses))
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { authorizedFetch } from '../lib/authorizedFetch';
+import { BACKEND_URL, authorizedFetch } from '../lib/authorizedFetch';
 
 // The partner's side of a job whose codes are issued and checked by the
 // server (order.otpMode === 'server'):
@@ -139,6 +139,195 @@ const MAX_VIDEO_BYTES = 40 * 1024 * 1024;
 
 const secondary = 'flex-1 py-2 rounded-xl border border-slate-200 bg-white text-[11px] font-bold text-[#0b1c30] text-center cursor-pointer active:scale-95 transition-all';
 
+// Why a step's button is still grey, shown under it
+const ButtonHint = ({ children }) => (children
+  ? <p className="text-[11px] font-semibold text-[#a14000] text-center" role="status">{children}</p>
+  : null);
+
+const plural = (count, word) => `${count} more ${word}${count === 1 ? '' : 's'}`;
+
+// The file links the server hands out last 5 minutes
+// (backend/app/evidence_store.py SIGNED_SECONDS); fetch fresh ones before
+// showing a file from a list older than this
+const LINK_REFRESH_MS = 4 * 60 * 1000;
+
+// Files kept in the database come back as a path on the backend
+const fileUrl = (url) => (!url ? null : /^https?:\/\//.test(url) ? url : `${BACKEND_URL}${url}`);
+
+const categoryLabel = (stage, value) =>
+  (CATEGORIES[stage].find(([key]) => key === value) || [value, String(value).replace(/_/g, ' ').toLowerCase()])[1];
+
+// One saved photo or video, full size, with its label and note. While its
+// stage is open (and before GigEzee has reviewed it) the partner can fix
+// the label or note, or take the file back.
+const EvidenceViewer = ({ item, stage, onClose, onSave, onRemove }) => {
+  const [category, setCategory] = useState(item.category);
+  const [note, setNote] = useState(item.notes || '');
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+
+  const changed = category !== item.category || note.trim() !== (item.notes || '');
+  const label = categoryLabel(stage, item.category);
+  const isBillPhoto = stage === 'AFTER' && item.category === 'FINAL_RESULT' && item.file_type === 'IMAGE';
+
+  const run = async (name, action) => {
+    setBusy(name);
+    setError('');
+
+    try {
+      await action();
+    } catch (failure) {
+      setError(failure.message || 'Something went wrong. Please try again.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="evidence-viewer-title"
+        className="w-full max-w-sm max-h-[92vh] supports-[height:1dvh]:max-h-[92dvh] flex flex-col bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl"
+      >
+        <div className="shrink-0 flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100">
+          <div className="min-w-0">
+            <h3 id="evidence-viewer-title" className="text-base font-bold text-[#0b1c30] truncate">{label}</h3>
+            <p className="text-[11px] text-slate-500">
+              {`${item.file_type === 'VIDEO' ? 'Video' : 'Photo'} saved to the job record${item.edited ? ' · edited' : ''}`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="w-9 h-9 shrink-0 rounded-full bg-[#eff4ff] text-[#0b1c30] flex items-center justify-center active:scale-95"
+          >
+            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <div className="overflow-y-auto px-5 py-4 space-y-3">
+          <div className="rounded-2xl overflow-hidden bg-black">
+            {!item.url ? (
+              <p className="py-10 text-center text-xs text-white/70">This file can't be shown right now.</p>
+            ) : item.file_type === 'VIDEO' ? (
+              <video src={fileUrl(item.url)} controls playsInline preload="metadata" className="w-full max-h-[45vh]" />
+            ) : (
+              <img src={fileUrl(item.url)} alt={label} className="w-full max-h-[45vh] object-contain" />
+            )}
+          </div>
+
+          {item.can_edit ? (
+            <>
+              <select value={category} onChange={(event) => setCategory(event.target.value)} className={field} aria-label="What it shows">
+                {CATEGORIES[stage].map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+              </select>
+              <input
+                value={note}
+                onChange={(event) => setNote(event.target.value.slice(0, 300))}
+                placeholder="Note (optional)"
+                aria-label="Note"
+                className={field}
+              />
+
+              {!confirming ? (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    className={`${primary} flex-1`}
+                    disabled={!changed || Boolean(busy)}
+                    onClick={() => run('save', () => onSave({ category, notes: note.trim() }))}
+                  >
+                    {busy === 'save' ? 'Saving…' : 'Save changes'}
+                  </button>
+                  <button
+                    type="button"
+                    className="shrink-0 px-4 py-2.5 rounded-xl border border-red-200 bg-white text-xs font-bold text-red-600 active:scale-95 disabled:opacity-50"
+                    disabled={Boolean(busy)}
+                    onClick={() => setConfirming(true)}
+                  >
+                    Remove
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-red-100 bg-red-50 p-3 space-y-2">
+                  <p className="text-xs font-bold text-[#0b1c30]">{`Remove this ${item.file_type === 'VIDEO' ? 'video' : 'photo'}?`}</p>
+                  <p className="text-[11px] text-slate-600">
+                    It won't count towards the job's photos or show here any more. GigEzee keeps a copy for its records.
+                    {isBillPhoto && ' If this is the photo on the customer\'s bill, add a new "Finished result" photo to replace it.'}
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-bold active:scale-95"
+                      disabled={Boolean(busy)}
+                      onClick={() => run('remove', onRemove)}
+                    >
+                      {busy === 'remove' ? 'Removing…' : 'Yes, remove'}
+                    </button>
+                    <button
+                      type="button"
+                      className="flex-1 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-[#0b1c30] active:scale-95"
+                      disabled={Boolean(busy)}
+                      onClick={() => setConfirming(false)}
+                    >
+                      Keep it
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {item.notes && <p className="text-xs text-[#0b1c30] bg-[#f8f9ff] rounded-xl px-3 py-2 break-words">{item.notes}</p>}
+              <p className="text-[11px] text-slate-500">
+                This file is locked: that part of the job is over, or GigEzee has already reviewed it.
+              </p>
+            </>
+          )}
+
+          {error && <p className="text-[11px] text-red-500" role="alert">{error}</p>}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// The partner's saved files for one stage, as thumbnails to tap
+const SavedFiles = ({ items, stage, onOpen }) => {
+  if (!items.length) return null;
+
+  return (
+    <div>
+      <p className="text-[11px] font-bold text-slate-500 mb-1.5">Saved photos and videos · tap one to see or change it</p>
+      <div className="flex gap-2 overflow-x-auto pb-1">
+        {items.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => onOpen(item.id)}
+            aria-label={`Open ${categoryLabel(stage, item.category)}`}
+            className="relative shrink-0 w-16 h-16 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 active:scale-95 transition-all"
+          >
+            {item.file_type === 'VIDEO' || !item.url ? (
+              <span className="flex h-full items-center justify-center text-[#a14000]">
+                <span className="material-symbols-outlined text-[26px]" aria-hidden="true">
+                  {item.file_type === 'VIDEO' ? 'play_circle' : 'image'}
+                </span>
+              </span>
+            ) : (
+              <img src={fileUrl(item.url)} alt="" className="w-full h-full object-cover" loading="lazy" />
+            )}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 // One button, one kind of file. A single input asking for "photo or
 // video" from the camera doesn't open the camera on Android Chrome (it
 // falls back to a chooser or the gallery), so the camera buttons each ask
@@ -164,10 +353,52 @@ const EvidenceUploader = ({ orderId, stage, count, onUploaded, onFinalPhoto, sho
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [items, setItems] = useState([]);
+  const [loadedAt, setLoadedAt] = useState(0);
+  const [viewing, setViewing] = useState(null);
 
   useEffect(() => {
     setCategory(CATEGORIES[stage][0][0]);
   }, [stage]);
+
+  // The partner's own files for this stage, with fresh links
+  const loadItems = useCallback(async () => {
+    try {
+      const result = await authorizedFetch(jobPath(orderId, 'evidence'));
+      setItems((result.items || []).filter((item) => item.stage === stage && item.uploader_role === 'PARTNER'));
+      setLoadedAt(Date.now());
+    } catch {
+      // The thumbnails are a convenience; uploading still works without them
+    }
+  }, [orderId, stage]);
+
+  useEffect(() => {
+    loadItems();
+  }, [loadItems]);
+
+  const openItem = async (id) => {
+    if (Date.now() - loadedAt > LINK_REFRESH_MS) await loadItems();
+    setViewing(id);
+  };
+
+  const itemPath = (id) => `${jobPath(orderId, 'evidence')}/${encodeURIComponent(id)}`;
+
+  const saveItem = async (id, changes) => {
+    const result = await authorizedFetch(itemPath(id), { method: 'PATCH', body: JSON.stringify(changes) });
+    setItems((list) => list.map((item) => (item.id === id ? result.evidence : item)));
+    onUploaded(result.state);
+    showToast?.('Changes saved.');
+  };
+
+  const removeItem = async (id) => {
+    const result = await authorizedFetch(itemPath(id), { method: 'DELETE' });
+    setViewing(null);
+    setItems((list) => list.filter((item) => item.id !== id));
+    onUploaded(result.state);
+    showToast?.('Removed from the job.');
+  };
+
+  const viewed = items.find((item) => item.id === viewing);
 
   const upload = async (event) => {
     const chosen = event.target.files?.[0];
@@ -204,6 +435,7 @@ const EvidenceUploader = ({ orderId, stage, count, onUploaded, onFinalPhoto, sho
       setNote('');
       showToast?.('Saved to the job record.');
       onUploaded(result.state);
+      if (result.evidence) setItems((list) => [...list, result.evidence]);
 
       // The first finished-result photo is also the photo on the customer's bill
       if (stage === 'AFTER' && category === 'FINAL_RESULT' && file.type.startsWith('image/')) {
@@ -249,6 +481,17 @@ const EvidenceUploader = ({ orderId, stage, count, onUploaded, onFinalPhoto, sho
         </>
       )}
       {error && <p className="text-[11px] text-red-500" role="alert">{error}</p>}
+      <SavedFiles items={items} stage={stage} onOpen={openItem} />
+      {viewed && (
+        <EvidenceViewer
+          key={`${viewed.id}-${viewed.url}`}
+          item={viewed}
+          stage={stage}
+          onClose={() => setViewing(null)}
+          onSave={(changes) => saveItem(viewed.id, changes)}
+          onRemove={() => removeItem(viewed.id)}
+        />
+      )}
     </div>
   );
 };
@@ -311,6 +554,14 @@ export const PartnerJobPanel = ({ order, showToast, onFinalPhoto }) => {
   const needBefore = Math.max(0, state.requirements.before - state.evidence.BEFORE);
   const needAfter = Math.max(0, state.requirements.after - state.evidence.AFTER);
 
+  // What still keeps each grey button grey, in the order to fix it
+  const startBlocker = needBefore > 0
+    ? `Add ${plural(needBefore, 'photo')} of the problem to start the work.`
+    : !inspection.trim() ? 'Write what you found to start the work.' : '';
+  const completionBlocker = needAfter > 0
+    ? `Add ${plural(needAfter, 'photo')} of the finished work to ask for the completion code.`
+    : !completion.trim() ? 'Write what you did to ask for the completion code.' : '';
+
   return (
     <div className="space-y-3">
       {!arrived && step < 4 && (
@@ -346,6 +597,7 @@ export const PartnerJobPanel = ({ order, showToast, onFinalPhoto }) => {
             onClick={() => call('start', 'start', { inspection_notes: inspection.trim() }, 'Work started.')}>
             {busy === 'start' ? 'Starting…' : 'Start work'}
           </button>
+          {!busy && <ButtonHint>{startBlocker}</ButtonHint>}
         </Section>
       )}
 
@@ -379,6 +631,7 @@ export const PartnerJobPanel = ({ order, showToast, onFinalPhoto }) => {
                 'The customer has been asked to confirm.')}>
               {busy === 'complete' ? 'Asking the customer…' : completionAsked ? 'Send the code again' : 'Ask for the completion code'}
             </button>
+            {!busy && !completionAsked && <ButtonHint>{completionBlocker}</ButtonHint>}
             {completionAsked && (
               <CodeEntry label="Customer's completion code" busy={busy === 'verify-completion'}
                 onVerify={(code) => call('verify-completion', 'completion/verify', { code }, 'Job complete!')} />

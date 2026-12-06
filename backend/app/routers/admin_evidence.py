@@ -71,6 +71,9 @@ def evidence_view(row: ServiceEvidence, with_link: bool) -> dict:
         "reviewed_at": iso(row.reviewed_at),
         "retain_until": iso(row.retain_until),
         "purged_at": iso(row.purged_at),
+        # The uploader relabelled it, or took it back while the stage was open
+        "edited_at": iso(row.edited_at),
+        "withdrawn_at": iso(row.withdrawn_at),
         "storage": row.storage_backend,
         "url": evidence_store.signed_url(row) if with_link and row.purged_at is None else None,
     }
@@ -371,8 +374,11 @@ ITEM_ACTIONS = {
 
 
 def booking_evidence_status(db: Session, booking_id) -> str:
+    # A file its uploader took back stays visible to staff, but doesn't
+    # hold the booking in review
     statuses = {status for (status,) in db.query(ServiceEvidence.status).filter(
-        ServiceEvidence.booking_id == booking_id, ServiceEvidence.purged_at.is_(None))}
+        ServiceEvidence.booking_id == booking_id, ServiceEvidence.purged_at.is_(None),
+        ServiceEvidence.withdrawn_at.is_(None))}
 
     for status in (FLAGGED, REJECTED, MORE_REQUESTED, PENDING_REVIEW):
         if status in statuses:
@@ -464,8 +470,11 @@ def review_booking(
     email = staff_email(admin)
 
     if data.action == "APPROVE_ALL":
+        # Files the uploader took back are left as they are: staff can still
+        # review one on its own, but "approve all" means what is in use
         for row in db.query(ServiceEvidence).filter(ServiceEvidence.booking_id == booking.id,
-                                                     ServiceEvidence.status == PENDING_REVIEW):
+                                                     ServiceEvidence.status == PENDING_REVIEW,
+                                                     ServiceEvidence.withdrawn_at.is_(None)):
             row.status = APPROVED
             row.reviewed_by = email
             row.reviewed_at = now

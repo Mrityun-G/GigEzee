@@ -325,7 +325,11 @@ export const AuthScreen = () => {
   // Explains in plain language why the submit button is still disabled, so the user
   // isn't left staring at a greyed-out button with no idea what to fix.
   const blockingReason = (() => {
-    if (!isSignup) return null;
+    if (!isSignup) {
+      if (!emailValid) return 'Enter a valid email address.';
+      if (!password) return 'Enter your password.';
+      return null;
+    }
     if (nameProblem(name)) return nameProblem(name);
     if (!emailValid) return 'Enter a valid email address.';
     if (phoneProblem(phone)) return phoneProblem(phone);
@@ -485,7 +489,7 @@ export const AuthScreen = () => {
               placeholder="you@example.com"
               isPartner={isPartner}
               error={
-                isSignup && email && !emailValid
+                email && !emailValid
                   ? 'Enter a valid email address.'
                   : undefined
               }
@@ -651,7 +655,7 @@ export const AuthScreen = () => {
         </button>
         </>
 
-        {isSignup && blockingReason && hasStartedForm && (
+        {blockingReason && hasStartedForm && (
           <p className={`-mt-2 text-center text-xs font-semibold ${isPartner ? 'text-amber-300' : 'text-red-500'}`}>
             {blockingReason}
           </p>

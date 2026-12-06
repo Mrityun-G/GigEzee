@@ -368,6 +368,14 @@ export const EvidenceGallery = ({ evidence, canReview, onChanged }) => {
                     <figcaption className="p-2.5 space-y-1">
                       <div className="flex flex-wrap items-center gap-1">
                         <StatusBadge value={item.status} table={evidenceStatus} />
+                        {item.withdrawn_at && (
+                          <Badge tone="warning" title={`Taken back ${dateTime(item.withdrawn_at)}. It no longer counts towards the job's photos.`}>
+                            Removed by uploader
+                          </Badge>
+                        )}
+                        {item.edited_at && (
+                          <Badge tone="info" icon={null} title={`Label or note changed ${dateTime(item.edited_at)}`}>Edited</Badge>
+                        )}
                       </div>
                       <p className="text-xs font-semibold text-[#0b1c30]">{sentence(item.category)}</p>
                       {item.notes && <p className="text-xs text-slate-600 break-words">{item.notes}</p>}

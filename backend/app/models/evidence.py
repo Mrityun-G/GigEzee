@@ -7,9 +7,14 @@ through short-lived signed links (app/evidence_store.py). When Supabase
 isn't configured (local development, tests) the bytes are kept in
 evidence_blobs instead, behind the same access checks.
 
-Nothing here can be replaced or deleted by a customer or partner. The
-only removal is the retention purge, which drops the file and keeps the
-metadata row with purged_at set.
+Nothing here can be replaced or deleted by a customer or partner. While
+a stage of the job is still open, and before staff have reviewed the
+file, its uploader may change its label or note (edited_at) or take it
+back (withdrawn_at). A file taken back stays here, file and all: it no
+longer counts towards the photos a job needs and the apps stop showing
+it, but staff still see it, marked as removed. The only real removal is
+the retention purge, which drops the file and keeps the metadata row
+with purged_at set.
 """
 
 from datetime import datetime
@@ -123,6 +128,13 @@ class ServiceEvidence(Base):
 
     # The retention purge removed the file; this row stays as the record
     purged_at = Column(DateTime, nullable=True)
+
+    # The uploader last changed the label or note
+    edited_at = Column(DateTime, nullable=True)
+
+    # The uploader took the file back while its stage was open. The file
+    # is kept for staff; it no longer counts or shows in the apps.
+    withdrawn_at = Column(DateTime, nullable=True)
 
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
 
