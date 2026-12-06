@@ -33,7 +33,8 @@ const steps = [
   ['9. Working hours tests', python, ['-W', 'ignore', 'tests/test_working_hours.py'], join(root, 'backend')],
   ['10. Admin dashboard tests', python, ['-W', 'ignore', 'tests/test_admin_dashboard.py'], join(root, 'backend')],
   ['11. Marketplace workflow tests', python, ['-W', 'ignore', 'tests/test_marketplace.py'], join(root, 'backend')],
-  ['12. Security regression tests', python, ['-W', 'ignore', 'tests/test_security_regressions.py'], join(root, 'backend')]
+  ['12. Security regression tests', python, ['-W', 'ignore', 'tests/test_security_regressions.py'], join(root, 'backend')],
+  ['13. Security hardening tests', python, ['-W', 'ignore', 'tests/test_hardening.py'], join(root, 'backend')]
 ];
 
 // The server tests build their own throwaway database, but a few settings

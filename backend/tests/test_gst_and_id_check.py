@@ -192,8 +192,7 @@ check("...and GST is charged from then on",
 # =========================================================
 
 def sync(order_id, total, percent=0, cgst=0, sgst=0):
-    as_user("member-uid")
-    return client.post("/bookings/sync", json={
+    body = {
         "firebase_order_id": order_id,
         "customer_id": str(MEMBER_ID),
         "partner_id": str(HELPER_ID),
@@ -203,7 +202,18 @@ def sync(order_id, total, percent=0, cgst=0, sgst=0):
         "gst_percent": percent,
         "cgst": cgst,
         "sgst": sgst,
-    })
+    }
+    as_user("member-uid")
+    response = client.post("/bookings/sync", json=body)
+
+    # The partner's own app reports the accept (a customer's sync can't be
+    # first to mark a booking ACCEPTED since the hardening pass)
+    if response.status_code == 200:
+        as_user("helper-uid")
+        client.post("/bookings/sync", json=body)
+        as_user("member-uid")
+
+    return response
 
 
 response = sync("taxed-job", 494.42, 18, 37.71, 37.71)

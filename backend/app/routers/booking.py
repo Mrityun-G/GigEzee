@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from uuid import UUID
-import random
+import secrets
 
 from app.authz import has_permission, is_admin, require_booking_party, require_user
 from app.database import get_db
@@ -86,8 +86,9 @@ def create_booking(
     else:
         total_amount = service.price
 
-    # Generate 4-digit safety PIN
-    safety_pin = str(random.randint(1000, 9999))
+    # 4-digit safety PIN from the OS's secure random source; Python's
+    # random module is predictable from its earlier outputs
+    safety_pin = str(1000 + secrets.randbelow(9000))
 
     # Create booking
     new_booking = Booking(

@@ -1,10 +1,35 @@
 import logging
+import os
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import ALLOWED_ORIGINS, FAKE_AI
+from app.config import (
+    ALLOWED_ORIGINS, ERROR, FAKE_AI, IS_PRODUCTION, configuration_problems,
+)
+
+# One format for the whole server, so the access log, security events and
+# errors can be searched together (uvicorn keeps its own loggers)
+logging.basicConfig(
+    level=(os.getenv("GIGEZEE_LOG_LEVEL") or "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+
+_startup_logger = logging.getLogger("gigezee.startup")
+
+# Checked before anything touches the database. Names only, never values.
+_problems = configuration_problems()
+
+for _level, _message in _problems:
+    (_startup_logger.error if _level == ERROR else _startup_logger.warning)("CONFIG %s", _message)
+
+if IS_PRODUCTION and any(level == ERROR for level, _ in _problems):
+    raise RuntimeError(
+        "GigEzee won't start in production with missing essential settings; see the CONFIG lines above."
+    )
+
 from app.database import engine, Base, SessionLocal
 
 from app.models.user import User
@@ -62,10 +87,18 @@ from app.routers.admin_dashboard import router as admin_dashboard_router
 
 from app.escalations import start_sweeper
 from app.rate_limit import RateLimitMiddleware
+from app.request_guard import RequestGuard
 from app.service_catalog import sync_service_catalog
 
 
-app = FastAPI(title="GigEzee Backend")
+# The interactive API docs list every route; useful locally, a map for an
+# attacker on the live server
+app = FastAPI(
+    title="GigEzee Backend",
+    docs_url=None if IS_PRODUCTION else "/docs",
+    redoc_url=None if IS_PRODUCTION else "/redoc",
+    openapi_url=None if IS_PRODUCTION else "/openapi.json",
+)
 
 
 # Loud on purpose: a deployment serving canned diagnoses should be
@@ -78,23 +111,32 @@ if FAKE_AI:
     )
 
 
+# Added inside out: CORS is outermost (so even a refusal carries CORS
+# headers the browser can read), then the request guard (body size,
+# security headers, request id, access log, error answers), then the
+# rate limits.
 app.add_middleware(RateLimitMiddleware)
 
+app.add_middleware(RequestGuard)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        # The Android app (Capacitor) runs on these
         "http://localhost",
         "https://localhost",
         *ALLOWED_ORIGINS,
     ],
-    # Vite moves to 5174, 5175… when 5173 is busy; allow any local port
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    # Vite moves to 5174, 5175… when 5173 is busy; allow any local port,
+    # but only off the live server
+    allow_origin_regex=None if IS_PRODUCTION else r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Admin-Session", "X-Request-ID"],
+    expose_headers=["X-Request-ID", "Retry-After", "Content-Disposition", "X-Report-Rows"],
+    max_age=600,
 )
 
 
@@ -256,10 +298,42 @@ with SessionLocal() as db:
     add_new_complaint_reasons(db)
 
 
+_sweeper = {"stop": None}
+
+
 # Look for overdue jobs and unanswered complaints while the server runs
 @app.on_event("startup")
 def run_escalation_checks():
-    start_sweeper()
+    _sweeper["stop"] = start_sweeper()
+
+
+# Worker threads for the (synchronous) routes. More threads than database
+# connections only adds waiting; GIGEZEE_THREADS sets it with the pool.
+@app.on_event("startup")
+async def size_thread_pool():
+    import anyio.to_thread
+
+    try:
+        threads = int(os.getenv("GIGEZEE_THREADS", "40"))
+    except ValueError:
+        threads = 40
+
+    anyio.to_thread.current_default_thread_limiter().total_tokens = max(threads, 4)
+
+
+# A deploy or restart: let the sweeper finish its round and hand the
+# database connections back, rather than cutting them mid-query
+@app.on_event("shutdown")
+def stop_background_work():
+    if _sweeper["stop"] is not None:
+        _sweeper["stop"].set()
+
+    # Security events still queued for the background writer
+    from app import security_events
+    security_events.flush()
+
+    engine.dispose()
+    logging.getLogger("gigezee.startup").info("Shut down cleanly")
 
 
 @app.get("/")
@@ -269,11 +343,41 @@ def root():
     }
 
 
+# Liveness: the process answers. Uptime monitors and Render's health check
+# use this. It is async and touches nothing, so it answers at once even
+# while every worker thread is busy: a server under load isn't mistaken
+# for a dead one and restarted mid-traffic (as a threaded /health was in
+# the load test).
 @app.get("/health")
-def health():
+async def health():
     return {
         "status": "healthy"
     }
+
+
+def _database_answers() -> None:
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
+
+
+# Readiness: the process can serve real requests now - a worker thread and
+# a database connection are available within a few seconds. Says only yes
+# or no; details go to the server log.
+@app.get("/health/ready")
+async def ready():
+    import anyio
+    from starlette.concurrency import run_in_threadpool
+
+    try:
+        with anyio.fail_after(5):
+            await run_in_threadpool(_database_answers)
+    except TimeoutError:
+        return JSONResponse(status_code=503, content={"status": "busy", "database": "no free connection within 5 s"})
+    except Exception:
+        logging.getLogger(__name__).exception("Readiness check: database unreachable")
+        return JSONResponse(status_code=503, content={"status": "unavailable", "database": "unreachable"})
+
+    return {"status": "ready", "database": "ok"}
 
 
 @app.get("/database-test")

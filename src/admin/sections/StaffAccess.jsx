@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Minus, Plus, Trash2, UserCog } from 'lucide-react';
+import { Check, KeyRound, Minus, Plus, Trash2, UserCog } from 'lucide-react';
 import { adminFetch } from '../api';
 import { useDebounced, usePagedFilters, useResource } from '../hooks';
 import { useInspect, useStaff } from '../context';
@@ -9,6 +9,7 @@ import {
 } from '../ui';
 import { dateTime, providerLabel, timeAgo } from '../format';
 import { RolePermissions, SessionsPanel } from './portalPanels';
+import { MyTwoStepCard } from '../mfa';
 
 const ROLE_CHOICES = [
   { value: 'ADMIN', label: 'Admin: everything except managing staff' },
@@ -101,6 +102,26 @@ const StaffList = () => {
     }
   };
 
+  const resetTwoStep = async (person) => {
+    const answer = await ask({
+      title: `Reset two-step verification for ${person.email}?`,
+      message: 'Use this when they lost their phone. Their sessions end now, and they set up a new authenticator at their next sign-in. This is recorded in the audit trail.',
+      confirmLabel: 'Reset',
+      tone: 'danger',
+      input: { label: 'Reason', required: true, minLength: 3 }
+    });
+
+    if (!answer) return;
+
+    try {
+      await adminFetch(`/admin/staff/${encodeURIComponent(person.email)}/mfa/reset`, { method: 'POST', body: { reason: answer.text } });
+      toast('Two-step verification reset.', 'good');
+      resource.reload();
+    } catch (error) {
+      toast(error.message, 'critical');
+    }
+  };
+
   const remove = async (person) => {
     const ok = await ask({
       title: `Remove ${person.email} from staff?`,
@@ -124,6 +145,7 @@ const StaffList = () => {
     <Loaded resource={resource}>
       {(data) => (
         <>
+          <div className="mb-4"><MyTwoStepCard /></div>
           <FilterRow>
             {data.can_manage
               ? <Button variant="primary" icon={Plus} onClick={() => setAdding(true)}>Add a staff member</Button>
@@ -158,12 +180,14 @@ const StaffList = () => {
                     ? (row.email_verified ? <Badge tone="good">Verified</Badge> : <Badge tone="warning">Not verified</Badge>)
                     : '—')
                 },
+                { key: 'mfa', header: 'Two-step', render: (row) => (row.mfa_enabled ? <Badge tone="good">On</Badge> : <Badge tone="neutral">Off</Badge>) },
                 { key: 'action', header: 'Last action', render: (row) => (row.last_action_at ? timeAgo(row.last_action_at) : '—') },
                 {
-                  key: 'manage', header: '', render: (row) => (row.can_edit ? (
+                  key: 'manage', header: '', render: (row) => ((row.can_edit || (row.can_reset_mfa && row.mfa_enabled)) ? (
                     <div className="flex gap-1 justify-end">
-                      <Button size="sm" icon={UserCog} onClick={() => changeRole(row)}>{row.active ? 'Role' : 'Restore'}</Button>
-                      {row.active && <Button size="sm" variant="ghost" icon={Trash2} onClick={() => remove(row)}>Remove</Button>}
+                      {row.can_edit && <Button size="sm" icon={UserCog} onClick={() => changeRole(row)}>{row.active ? 'Role' : 'Restore'}</Button>}
+                      {row.can_reset_mfa && row.mfa_enabled && <Button size="sm" variant="ghost" icon={KeyRound} onClick={() => resetTwoStep(row)}>Reset two-step</Button>}
+                      {row.can_edit && row.active && <Button size="sm" variant="ghost" icon={Trash2} onClick={() => remove(row)}>Remove</Button>}
                     </div>
                   ) : null)
                 }

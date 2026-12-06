@@ -54,10 +54,22 @@ SETTINGS = {
     "refund_window_days": {"default": 30, "min": 1, "max": 365},
     # 1: partner withdrawals wait for a finance admin before paying out
     "payout_approval_required": {"default": 0, "min": 0, "max": 1},
+    # 1: a refund must be approved by someone other than whoever raised it
+    "refund_second_approver": {"default": 0, "min": 0, "max": 1},
+
+    # ---- Trust and abuse limits ----
+    # 1: a partner must have an approved ID check before they can be
+    # booked (off until existing partners have been verified)
+    "require_verified_partner": {"default": 0, "min": 0, "max": 1},
+    # New bookings one customer can make in any hour
+    "max_bookings_per_hour": {"default": 10, "min": 1, "max": 100},
 
     # ---- Admin portal ----
     # Minutes without a request before a staff session ends
     "admin_session_idle_minutes": {"default": 30, "min": 5, "max": 240},
+    # Authenticator-app codes at sign-in: 0 optional, 1 required for
+    # Super Admins, 2 required for every staff member (app/staff_mfa.py)
+    "admin_mfa_required": {"default": 0, "min": 0, "max": 2},
 
     # ---- Notifications (app/messaging.py) ----
     "sms_enabled": {"default": 1, "min": 0, "max": 1},
@@ -112,10 +124,30 @@ PLATFORM_SETTINGS = {
         "hint": "On: partner withdrawals wait for a finance admin, even when RazorpayX could pay at once.",
         "permission": "settings", "boolean": True,
     },
+    "refund_second_approver": {
+        "group": "Refunds and payouts", "label": "A second person approves refunds",
+        "hint": "On: whoever raised a refund can't approve it; another finance admin must.",
+        "permission": "staff", "boolean": True,
+    },
+    "require_verified_partner": {
+        "group": "Trust and abuse limits", "label": "Only ID-verified partners can be booked",
+        "hint": "On: partners without an approved ID check are hidden from customers and can't take jobs. Verify existing partners first.",
+        "permission": "partners", "boolean": True,
+    },
+    "max_bookings_per_hour": {
+        "group": "Trust and abuse limits", "label": "New bookings per customer per hour",
+        "hint": "Stops fake-booking floods. Extra attempts are refused and recorded as a security event.",
+        "permission": "settings", "step": 1,
+    },
     "admin_session_idle_minutes": {
         "group": "Admin portal", "label": "Sign out after idle (minutes)",
         "hint": "A staff session ends after this long without a request.",
         "permission": "staff", "step": 5,
+    },
+    "admin_mfa_required": {
+        "group": "Admin portal", "label": "Two-step verification (0 optional, 1 Super Admins, 2 all staff)",
+        "hint": "Staff it applies to must add an authenticator app at their next sign-in, then enter its code every time.",
+        "permission": "staff", "step": 1,
     },
     "sms_enabled": {
         "group": "Notifications", "label": "Send SMS",

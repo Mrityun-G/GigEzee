@@ -250,12 +250,24 @@ base = {
     "current_step": 2, "total_amount": 1214, "address": "12 Anna Nagar",
     "scheduled_at": start.isoformat() + "Z",
 }
+
+
+def partner_accepts(order_body):
+    # The partner's own app reports the accept; since the hardening pass a
+    # customer's sync can't be first to mark a booking ACCEPTED
+    as_user(p_user.firebase_uid)
+    reply = client.post(SYNC, json=order_body)
+    as_user(member.firebase_uid)
+    return reply
+
+
 order = dict(base, firebase_order_id="ord-child", duration_minutes=360,
              booked_for={"relation": "child", "name": " Anu ", "phone": " ",
                          "age": 7, "notes": " Pickup at 3pm "})
 r = client.post(SYNC, json=order)
 check("sync booking for child: 200", r.status_code == 200, r.text)
 bid = uuid.UUID(str(r.json().get("booking_id")))
+partner_accepts(order)
 db.expire_all()
 rec = db.get(BookingRecipient, bid)
 got = rec and (rec.relation, rec.name, rec.phone, rec.age, rec.notes)
@@ -299,11 +311,13 @@ as_user(member.firebase_uid)
 # Booked at the catalog price plus the trust fee: the server refuses a
 # new booking priced below what the service costs (QA BUG-02)
 from app.app_config import setting
-r = client.post(SYNC, json=dict(base, firebase_order_id="ord-self",
-                                service_id=str(plumbing.id),
-                                total_amount=plumbing.price + setting("trust_fee"),
-                                scheduled_at=(start + timedelta(days=1)).isoformat() + "Z"))
+self_order = dict(base, firebase_order_id="ord-self",
+                  service_id=str(plumbing.id),
+                  total_amount=plumbing.price + setting("trust_fee"),
+                  scheduled_at=(start + timedelta(days=1)).isoformat() + "Z")
+r = client.post(SYNC, json=self_order)
 self_id = uuid.UUID(str(r.json().get("booking_id")))
+partner_accepts(self_order)
 db.expire_all()
 check("booking for myself: no recipient row",
       r.status_code == 200 and db.get(BookingRecipient, self_id) is None, r.text)

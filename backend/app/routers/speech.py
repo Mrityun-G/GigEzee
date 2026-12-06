@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from app.authz import require_user
 from app.gnani import (
     ACCEPTED_TYPES,
+    MAX_BYTES as GNANI_MAX_BYTES,
     LANGUAGE_CODES,
     SpeechUnavailable,
     is_configured,
@@ -57,7 +58,11 @@ async def transcribe_speech(
             detail="That audio format isn't supported."
         )
 
-    data = await audio.read()
+    # One byte past the speech service's own limit is enough to refuse it
+    data = await audio.read(GNANI_MAX_BYTES + 1)
+
+    if len(data) > GNANI_MAX_BYTES:
+        raise HTTPException(status_code=400, detail="That recording is too long. Please try a shorter one.")
 
     try:
         transcript = transcribe(

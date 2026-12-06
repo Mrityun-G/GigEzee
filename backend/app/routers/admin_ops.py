@@ -11,12 +11,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, func
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session, aliased, defer
 
 from app import audit
 from app.admin_common import (
-    STEP_LABELS, iso, money, number, page_of, paginate, paging, parse_day,
+    STEP_LABELS, as_uuid, iso, money, number, page_of, paginate, paging, parse_day,
     partner_brief, pincode_of, text_search, user_brief,
 )
 from app.authz import require_admin, require_permission
@@ -265,6 +265,12 @@ def list_bookings(
         Service.title, Booking.address, BookingDetail.firebase_order_id,
         BookingDetail.razorpay_payment_id,
     )
+
+    # A pasted booking id finds that booking (BUG-18)
+    booking_uuid = as_uuid((q or "").strip())
+
+    if booking_uuid is not None:
+        search = Booking.id == booking_uuid if search is None else or_(search, Booking.id == booking_uuid)
 
     if search is not None:
         query = query.filter(search)

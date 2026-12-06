@@ -16,10 +16,10 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import and_, case, func, inspect, text
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, object_session
 
 import app.authz as authz
-from app import admin_sessions, audit
+from app import admin_sessions, audit, security_events, staff_mfa
 from app.admin_common import (
     by_day, day_keys, iso, money, number, page_of, paginate, paging, text_search,
 )
@@ -75,6 +75,10 @@ def not_deleted():
 
 
 def staff_profile(user: User, role: str) -> dict:
+    db = object_session(user)
+    mfa_on = bool(db) and staff_mfa.is_enabled(staff_mfa.record_for(db, user.email or ""))
+    mfa_required = staff_mfa.required_for(role)
+
     return {
         "user_id": user.id,
         "email": user.email,
@@ -86,6 +90,10 @@ def staff_profile(user: User, role: str) -> dict:
         "owner_from_environment": (user.email or "").strip().lower() in authz.ADMIN_EMAILS,
         "sign_in_provider": user.sign_in_provider,
         "sign_in_label": provider_label(user.sign_in_provider),
+        "mfa_enabled": mfa_on,
+        "mfa_required": mfa_required,
+        # The portal shows the set-up screen before anything else
+        "mfa_enrollment_required": mfa_required and not mfa_on,
     }
 
 
@@ -106,9 +114,20 @@ def unverified_email_error() -> HTTPException:
     )
 
 
+class StartSessionInput(BaseModel):
+    # The authenticator code, for staff with two-step verification on
+    mfa_code: Optional[str] = Field(default=None, max_length=12)
+
+
+def mfa_error(error: staff_mfa.MfaError) -> HTTPException:
+    status = 429 if error.code == "mfa_locked" else 401
+    return HTTPException(status_code=status, detail={"code": error.code, "message": error.message})
+
+
 @router.post("/session")
 def start_session(
     request: Request,
+    data: Optional[StartSessionInput] = None,
     claims: dict = Depends(current_firebase_claims),
     user_agent: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
@@ -117,16 +136,26 @@ def start_session(
     Called by the dashboard right after Firebase sign-in. Checks the
     verified email on the token against the staff list, makes sure the
     staff member has a GigEzee account row (the staff endpoints are keyed
-    on it), records the sign-in and returns what their role allows.
+    on it), checks the authenticator code when two-step verification is
+    on, records the sign-in and returns what their role allows.
     """
     email = token_email(claims)
 
     if not email:
+        security_events.record(
+            "admin.login_failed", security_events.INFO, request=request,
+            summary="Admin sign-in refused: the sign-in has no email address",
+            details={"provider": sign_in_provider(claims)},
+        )
         raise HTTPException(status_code=403, detail="This sign-in has no email address.")
 
     # Checked before the staff list, so this answer says nothing about
     # whether the address is a staff one
     if not claims.get("email_verified"):
+        security_events.record(
+            "admin.login_failed", security_events.INFO, request=request, email=email,
+            summary="Admin sign-in refused: email not verified",
+        )
         raise unverified_email_error()
 
     lowered = email.lower()
@@ -137,6 +166,11 @@ def start_session(
         role = member.role if member and member.active and member.role in ROLE_PERMISSIONS else None
 
     if role is None:
+        security_events.record(
+            "admin.login_failed", security_events.WARNING, request=request, email=lowered,
+            summary="Admin sign-in refused: not on the staff list",
+            details={"provider": sign_in_provider(claims)},
+        )
         raise HTTPException(
             status_code=403,
             detail=(
@@ -144,6 +178,24 @@ def start_session(
                 "you under Admin & Permissions."
             ),
         )
+
+    # Two-step verification: the code is checked before any session exists
+    if staff_mfa.is_enabled(staff_mfa.record_for(db, lowered)):
+        try:
+            staff_mfa.verify(db, lowered, data.mfa_code if data else None)
+        except staff_mfa.MfaError as error:
+            # The wrong-code count must be saved, or the lock never comes
+            db.commit()
+
+            if error.code != "mfa_required":
+                security_events.record(
+                    "admin.mfa_failed", security_events.CRITICAL if error.code == "mfa_locked" else security_events.WARNING,
+                    request=request, email=lowered,
+                    summary=("Admin authenticator codes locked after repeated wrong codes"
+                             if error.code == "mfa_locked" else "Wrong authenticator code at admin sign-in"),
+                    details={"outcome": error.code},
+                )
+            raise mfa_error(error)
 
     user = db.query(User).filter(User.firebase_uid == claims["sub"]).first()
 
@@ -190,7 +242,21 @@ def start_session(
     if previous is not None:
         admin_sessions.revoke(previous, lowered, "replaced by a new sign-in")
 
-    session, token = admin_sessions.start(db, user, lowered, client_ip(request), user_agent)
+    # A sign-in alert: staff access from an address this account hasn't
+    # used before (the first sign-in ever is not an alert)
+    address = client_ip(request)
+    earlier = db.query(AdminSession.ip_address).filter(AdminSession.staff_email == lowered).limit(200).all()
+    known = {row[0] for row in earlier if row[0]}
+
+    if earlier and address and address not in known:
+        security_events.record(
+            "admin.login_new_address", security_events.WARNING, request=request, user=user, email=lowered,
+            summary=f"{ROLE_LABELS[role]} signed in to the admin portal from a new address",
+            details={"role": role, "provider": sign_in_provider(claims), "known_addresses": len(known)},
+            db=db,
+        )
+
+    session, token = admin_sessions.start(db, user, lowered, address, user_agent)
 
     user.audit_ip = client_ip(request)
     audit.record(
@@ -318,6 +384,210 @@ def revoke_session(
     db.commit()
 
     return session_entry(row)
+
+
+# =========================================================
+# TWO-STEP VERIFICATION (app/staff_mfa.py)
+# Open to every staff member for their own account, even before they have
+# set it up when it is required (see authz.MFA_SETUP_PATHS).
+# =========================================================
+
+class MfaCodeInput(BaseModel):
+    code: str = Field(min_length=6, max_length=12)
+
+
+def staff_email_of(admin: User) -> str:
+    return (admin.email or "").strip().lower()
+
+
+@router.get("/mfa")
+def mfa_status(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    row = staff_mfa.record_for(db, staff_email_of(admin))
+    role = authz.staff_role(admin)
+
+    return {
+        "enabled": staff_mfa.is_enabled(row),
+        "pending": bool(row and not row.enabled_at),
+        "enabled_at": iso(row.enabled_at) if row else None,
+        "required": staff_mfa.required_for(role),
+        "level": int(setting("admin_mfa_required")),
+    }
+
+
+@router.post("/mfa/setup")
+def mfa_setup(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    """A new secret to add to an authenticator app. Not on until confirmed."""
+    try:
+        secret, uri = staff_mfa.begin_setup(db, staff_email_of(admin))
+    except staff_mfa.MfaError as error:
+        raise HTTPException(status_code=409, detail={"code": error.code, "message": error.message})
+
+    audit.record(db, admin, "mfa.setup_started", "staff", staff_email_of(admin),
+                 "Started setting up two-step verification")
+    db.commit()
+
+    # Shown once, to its owner; never logged or stored in the clear
+    return {"secret": secret, "otpauth_uri": uri, "issuer": staff_mfa.ISSUER, "digits": staff_mfa.DIGITS,
+            "period": staff_mfa.STEP_SECONDS}
+
+
+@router.post("/mfa/confirm")
+def mfa_confirm(
+    data: MfaCodeInput,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    email = staff_email_of(admin)
+
+    try:
+        staff_mfa.confirm_setup(db, email, data.code)
+    except staff_mfa.MfaError as error:
+        db.commit()
+        raise mfa_error(error) if error.code in ("mfa_invalid", "mfa_locked") else HTTPException(
+            status_code=409, detail={"code": error.code, "message": error.message})
+
+    audit.record(db, admin, "mfa.enabled", "staff", email, "Turned on two-step verification")
+    security_events.record("admin.mfa_enabled", security_events.INFO, request=request, user=admin,
+                           summary="Two-step verification turned on", db=db)
+    db.commit()
+
+    return {"enabled": True}
+
+
+@router.post("/mfa/disable")
+def mfa_disable(
+    data: MfaCodeInput,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Turning it off needs a current code, and isn't allowed where it's required."""
+    email = staff_email_of(admin)
+
+    if staff_mfa.required_for(authz.staff_role(admin)):
+        raise HTTPException(status_code=409, detail="Two-step verification is required for your role, so it can't be turned off.")
+
+    try:
+        staff_mfa.verify(db, email, data.code)
+    except staff_mfa.MfaError as error:
+        db.commit()
+        raise mfa_error(error)
+
+    staff_mfa.remove(db, email)
+    audit.record(db, admin, "mfa.disabled", "staff", email, "Turned off two-step verification")
+    security_events.record("admin.mfa_disabled", security_events.WARNING, request=request, user=admin,
+                           summary="Two-step verification turned off", db=db)
+    db.commit()
+
+    return {"enabled": False}
+
+
+class MfaResetInput(BaseModel):
+    reason: str = Field(min_length=3, max_length=200)
+
+
+@router.post("/staff/{email}/mfa/reset")
+def mfa_reset(
+    email: str,
+    data: MfaResetInput,
+    request: Request,
+    admin: User = Depends(require_permission("staff")),
+    db: Session = Depends(get_db),
+):
+    """A Super Admin clears someone's authenticator (a lost phone). Their sessions end too."""
+    target = email.strip().lower()
+
+    if not staff_mfa.remove(db, target):
+        raise HTTPException(status_code=404, detail="That staff member hasn't set up two-step verification.")
+
+    ended = admin_sessions.revoke_all_for(db, target, staff_email_of(admin), "two-step verification reset")
+    audit.record(db, admin, "mfa.reset", "staff", target,
+                 f"Reset two-step verification for {target}: {data.reason.strip()}",
+                 {"sessions_ended": ended})
+    security_events.record("admin.mfa_reset", security_events.WARNING, request=request, user=admin,
+                           summary=f"Two-step verification reset for {target}",
+                           details={"target": target, "sessions_ended": ended}, db=db)
+    db.commit()
+
+    return {"reset": True, "sessions_ended": ended}
+
+
+# =========================================================
+# SECURITY EVENTS (app/security_events.py)
+# =========================================================
+
+@router.get("/security/events")
+def security_event_list(
+    event_type: Optional[str] = None,
+    severity: Optional[Literal["info", "warning", "critical"]] = None,
+    q: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    pages: tuple = Depends(paging),
+    admin: User = Depends(require_permission("audit")),
+    db: Session = Depends(get_db),
+):
+    from app.admin_common import parse_day
+    from app.models.security import SecurityEvent
+
+    page, page_size = pages
+    query = db.query(SecurityEvent)
+
+    if event_type:
+        query = query.filter(SecurityEvent.event_type == event_type)
+
+    if severity:
+        query = query.filter(SecurityEvent.severity == severity)
+
+    search = text_search(q, SecurityEvent.ip_address, SecurityEvent.email, SecurityEvent.path,
+                         SecurityEvent.summary, SecurityEvent.request_id)
+
+    if search is not None:
+        query = query.filter(search)
+
+    start, end = parse_day(date_from), parse_day(date_to, end=True)
+
+    if start:
+        query = query.filter(SecurityEvent.created_at >= start)
+
+    if end:
+        query = query.filter(SecurityEvent.created_at < end)
+
+    rows, total = paginate(query.order_by(SecurityEvent.created_at.desc()), page, page_size)
+
+    since = datetime.utcnow() - timedelta(hours=24)
+    counts = (
+        db.query(SecurityEvent.event_type, SecurityEvent.severity, func.count())
+        .filter(SecurityEvent.created_at >= since)
+        .group_by(SecurityEvent.event_type, SecurityEvent.severity)
+        .all()
+    )
+
+    return page_of(
+        [
+            {
+                "id": row.id,
+                "created_at": iso(row.created_at),
+                "event_type": row.event_type,
+                "severity": row.severity,
+                "ip_address": row.ip_address,
+                "user_id": row.user_id,
+                "email": row.email,
+                "method": row.method,
+                "path": row.path,
+                "request_id": row.request_id,
+                "summary": row.summary,
+                "details": row.details,
+            }
+            for row in rows
+        ],
+        total, page, page_size,
+        last_24h=[
+            {"event_type": event, "severity": level, "count": count}
+            for event, level, count in sorted(counts, key=lambda item: -item[2])
+        ],
+    )
 
 
 # =========================================================
@@ -1038,11 +1308,14 @@ def staff_entry(email: str, row: Optional[StaffMember], user: Optional[User],
         "sign_in_label": provider_label(user.sign_in_provider) if user else None,
         "last_sign_in_at": iso(user.last_sign_in_at) if user else None,
         "last_action_at": iso(last_action),
+        "mfa_enabled": staff_mfa.is_enabled(staff_mfa.record_for(object_session(caller), email)),
         "can_edit": (
             not from_env
             and email != caller_email
             and has_permission(caller, "staff")
         ),
+        # A lost phone: a Super Admin clears someone else's authenticator
+        "can_reset_mfa": email != caller_email and has_permission(caller, "staff"),
     }
 
 

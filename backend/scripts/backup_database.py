@@ -31,14 +31,17 @@ above; anywhere with cron:
 """
 
 import argparse
+import base64
 import gzip
 import json
 import os
 import shutil
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from pathlib import Path
+from uuid import UUID
 
 from sqlalchemy import inspect, text
 
@@ -46,6 +49,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.config import DATABASE_URL  # noqa: E402
 from app.database import engine  # noqa: E402
+from scripts.backup_crypto import BackupKeyError, encrypt_file, load_key  # noqa: E402
+
+# Version 2 writes files (photos, ID documents, evidence) as base64 and ends
+# with a __meta__ entry of row counts. Version 1 wrote them with str(), which
+# turned a bytea value into text like "<memory at 0x...>": the bytes were lost.
+FORMAT_VERSION = 2
 
 DEFAULT_OUT = Path(__file__).resolve().parent.parent / "db_backups"
 DEFAULT_KEEP = 14
@@ -67,6 +76,39 @@ def timestamp() -> str:
 
 def table_names() -> list:
     return sorted(inspect(engine).get_table_names(schema="public"))
+
+
+def json_value(value):
+    """A column value as JSON that restore_database.py can turn back exactly."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"$b64": base64.b64encode(bytes(value)).decode("ascii")}
+
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+
+    if isinstance(value, (UUID, Decimal)):
+        return str(value)
+
+    return value
+
+
+def row_json(row) -> str:
+    return json.dumps({key: json_value(value) for key, value in row._mapping.items()}, default=str)
+
+
+def table_counts() -> dict:
+    with engine.connect() as connection:
+        return {
+            table: connection.execute(text(f'SELECT count(*) FROM public."{table}"')).scalar()
+            for table in table_names()
+        }
+
+
+def write_counts(path: Path, counts: dict) -> Path:
+    """Row counts at backup time, beside the backup: what a restore is checked against."""
+    sidecar = path.with_name(path.name + ".counts.json")
+    sidecar.write_text(json.dumps({"format": FORMAT_VERSION, "created_at": timestamp(), "tables": counts}, indent=1))
+    return sidecar
 
 
 def backup_json(out_dir: Path) -> Path:
@@ -93,16 +135,16 @@ def backup_json(out_dir: Path) -> Path:
                 written = 0
 
                 for row in rows:
-                    handle.write(
-                        f'{"," if written else ""}'
-                        f'{json.dumps(dict(row._mapping), default=str)}\n'
-                    )
+                    handle.write(f'{"," if written else ""}{row_json(row)}\n')
                     written += 1
 
                 handle.write(']\n')
                 counts[table] = written
 
+        handle.write(f',"__meta__": {json.dumps({"format": FORMAT_VERSION, "tables": counts})}\n')
         handle.write('}\n')
+
+    write_counts(path, counts)
 
     total = sum(counts.values())
     print(f"  {len(tables)} tables, {total} rows")
@@ -130,6 +172,9 @@ def backup_sql(out_dir: Path) -> Path:
     # SQLAlchemy's +psycopg2 suffix means nothing to pg_dump
     url = DATABASE_URL.replace("postgresql+psycopg2://", "postgresql://")
 
+    # Counted just before the dump; a restore is compared with these
+    counts = table_counts()
+
     result = subprocess.run(
         ["pg_dump", "--format=custom", "--no-owner", "--no-acl",
          "--file", str(path), url],
@@ -141,20 +186,46 @@ def backup_sql(out_dir: Path) -> Path:
         # The URL carries the password; keep it out of the logs
         raise SystemExit(f"pg_dump failed:\n{result.stderr.strip()[:2000]}")
 
+    write_counts(path, counts)
     return path
+
+
+def seal(path: Path) -> Path:
+    """
+    Encrypt the backup with GIGEZEE_BACKUP_KEY (when set) and delete the
+    readable copy. The key is kept apart from the app's own settings, so a
+    leaked backup or a leaked app server alone gives nothing away.
+    """
+    if not os.getenv("GIGEZEE_BACKUP_KEY", "").strip():
+        print("  WARNING: GIGEZEE_BACKUP_KEY isn't set, so this backup is NOT encrypted.")
+        return path
+
+    try:
+        key = load_key()
+    except BackupKeyError as error:
+        raise SystemExit(str(error))
+
+    sealed = path.with_name(path.name + ".enc")
+    encrypt_file(path, sealed, key)
+    path.unlink()
+    path.with_name(path.name + ".counts.json").rename(sealed.with_name(sealed.name + ".counts.json"))
+    print("  encrypted with GIGEZEE_BACKUP_KEY")
+    return sealed
 
 
 def prune(out_dir: Path, keep: int) -> None:
     backups = sorted(
         [p for p in out_dir.iterdir()
          if p.is_file()
-         and p.name.startswith((BACKUP_PREFIX, LEGACY_BACKUP_PREFIX))],
+         and p.name.startswith((BACKUP_PREFIX, LEGACY_BACKUP_PREFIX))
+         and not p.name.endswith(".counts.json")],
         key=lambda p: p.stat().st_mtime,
         reverse=True
     )
 
     for old in backups[keep:]:
         old.unlink()
+        old.with_name(old.name + ".counts.json").unlink(missing_ok=True)
         print(f"  removed old backup {old.name}")
 
 
@@ -199,6 +270,7 @@ def main() -> None:
     print(f"Backing up to {out_dir} ({args.format})")
 
     path = backup_sql(out_dir) if args.format == "sql" else backup_json(out_dir)
+    path = seal(path)
 
     size_mb = path.stat().st_size / (1024 * 1024)
 

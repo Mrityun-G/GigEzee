@@ -78,6 +78,9 @@ TestSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 # Settings are read from this database, never the real one
 app_config.SessionLocal = TestSession
+import app.security_events as _security_events
+_security_events.SessionLocal = TestSession
+_security_events.WRITE_IN_BACKGROUND = False
 
 
 # Firebase is never reached from a test, whatever the .env files say

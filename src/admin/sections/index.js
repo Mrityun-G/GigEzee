@@ -2,7 +2,7 @@ import { lazy } from 'react';
 import {
   Activity, BadgeCheck, Bell, BookOpenCheck, CalendarCheck, Camera, ClipboardCheck, Database,
   FileDown, FileSearch, Gift, Gauge, IndianRupee, KeyRound, LayoutDashboard, LifeBuoy, MapPin, MessageSquareWarning,
-  ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, Siren, Sparkles, Star, UserCheck, Users, Wallet, Wrench
+  ReceiptText, RotateCcw, ScrollText, Settings, ShieldAlert, ShieldCheck, Siren, Sparkles, Star, UserCheck, Users, Wallet, Wrench
 } from 'lucide-react';
 
 const section = (load) => lazy(load);
@@ -37,6 +37,7 @@ export const SECTIONS = [
   { id: 'audit', group: 'main', number: '18', title: 'Audit Logs', description: 'Everything staff changed or opened', icon: ScrollText, permission: 'audit', component: section(() => import('./AuditLogs')) },
   { id: 'settings', group: 'main', number: '19', title: 'Platform Settings', description: 'Fees, tax, codes, evidence, refunds, notifications', icon: Settings, component: section(() => import('./SystemSettings')) },
 
+  { id: 'security', group: 'more', number: '', title: 'Security Events', description: 'Forged payments, refused sign-ins, probing, floods', icon: ShieldAlert, permission: 'audit', component: section(() => import('./SecurityEvents')) },
   { id: 'overview', group: 'more', number: '', title: 'Analytics Overview', description: 'KPIs, charts, live activity', icon: LayoutDashboard, component: section(() => import('./Overview')) },
   { id: 'finance', group: 'more', number: '', title: 'Finance Overview', description: 'Payments, commissions, payout states', icon: IndianRupee, component: section(() => import('./Finance')) },
   { id: 'trust', group: 'more', number: '', title: 'Trust & Safety', description: 'Strikes, escalations, suspensions', icon: ShieldCheck, component: section(() => import('./TrustSafety')) },

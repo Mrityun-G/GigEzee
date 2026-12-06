@@ -13,6 +13,7 @@ from app.ai_diagnosis import (
 from app.auth import current_firebase_uid
 from app.config import ANTHROPIC_API_KEY, FAKE_AI
 from app.database import get_db
+from app.file_checks import read_checked
 from app.fake_diagnosis import diagnose as diagnose_with_canned_answer
 from app.models.diagnosis import Diagnosis
 from app.models.service import Service
@@ -70,22 +71,13 @@ async def create_diagnosis(
     firebase_uid: str = Depends(current_firebase_uid),
     db: Session = Depends(get_db)
 ):
-    if file.content_type not in ALLOWED_IMAGE_TYPES:
-        raise HTTPException(
-            status_code=400,
-            detail="Please send a photo (JPG or PNG)."
-        )
-
-    data = await file.read(MAX_BYTES + 1)
-
-    if not data:
-        raise HTTPException(status_code=400, detail="The photo is empty.")
-
-    if len(data) > MAX_BYTES:
-        raise HTTPException(
-            status_code=400,
-            detail="That photo is too large. Please try again."
-        )
+    # By the photo's own bytes, not its label: the type is passed on to
+    # the AI service and served back to the partner
+    data, photo_type = await read_checked(
+        file, MAX_BYTES, ALLOWED_IMAGE_TYPES,
+        too_large="That photo is too large. Please try again.",
+        wrong_type="Please send a photo (JPG or PNG).",
+    )
 
     # Only tiles a member can actually book, so the answer routes somewhere
     service_titles = [
@@ -97,7 +89,7 @@ async def create_diagnosis(
     try:
         result = diagnose(
             image_bytes=data,
-            image_type=file.content_type,
+            image_type=photo_type,
             service_titles=service_titles,
             member_note=note,
             # An unknown language falls back to English rather than failing
@@ -110,7 +102,7 @@ async def create_diagnosis(
     record = Diagnosis(
         created_by=firebase_uid,
         photo=data,
-        photo_type=file.content_type,
+        photo_type=photo_type,
         photo_size_bytes=len(data),
         member_note=note.strip() or None,
         language=language if language in LANGUAGE_NAMES else "en",

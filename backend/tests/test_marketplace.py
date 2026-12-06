@@ -95,6 +95,9 @@ else:
     Base.metadata.create_all(engine)
 TestSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 app_config.SessionLocal = TestSession
+import app.security_events as _security_events
+_security_events.SessionLocal = TestSession
+_security_events.WRITE_IN_BACKGROUND = False
 
 # The in-memory database is one shared connection. Loading settings opens a
 # session of its own, and closing it would roll back a request's unsaved
