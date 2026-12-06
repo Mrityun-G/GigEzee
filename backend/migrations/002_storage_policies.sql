@@ -49,6 +49,9 @@ drop policy if exists "Give anon users access to JPG images in folder" on storag
 drop policy if exists "Enable insert for authenticated users only" on storage.objects;
 drop policy if exists "Enable update for authenticated users only" on storage.objects;
 drop policy if exists "Enable delete for authenticated users only" on storage.objects;
+-- Found on the live project in the December 2026 QA pass: lets anyone with
+-- the public anon key upload any file, of any size, into this public bucket
+drop policy if exists "Allow profile photo uploads" on storage.objects;
 
 
 -- Row level security must be on for the policies above to mean anything.

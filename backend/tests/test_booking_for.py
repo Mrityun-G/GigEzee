@@ -296,8 +296,12 @@ check("overview's upcoming job shows 360 min",
 as_user(member.firebase_uid)
 
 # ---------- Self booking & bad input ----------
+# Booked at the catalog price plus the trust fee: the server refuses a
+# new booking priced below what the service costs (QA BUG-02)
+from app.app_config import setting
 r = client.post(SYNC, json=dict(base, firebase_order_id="ord-self",
-                                service_id=str(plumbing.id), total_amount=319,
+                                service_id=str(plumbing.id),
+                                total_amount=plumbing.price + setting("trust_fee"),
                                 scheduled_at=(start + timedelta(days=1)).isoformat() + "Z"))
 self_id = uuid.UUID(str(r.json().get("booking_id")))
 db.expire_all()

@@ -8,8 +8,10 @@ Companion documents:
 - `docs/API.md`: every new and changed endpoint.
 - `GO-LIVE.md` §10: the deployment steps, in order.
 
-Nothing has been committed to git. All changes are in the working tree of
-the `admin-dashboard` branch.
+Committed as `971bfe6` on `marketplace-admin-portal`. The QA pass of
+2 December 2026 (branch `qa/full-test-pass`) tested it end to end and
+fixed what it found: see `reports/FINAL_QA_REPORT.md` and
+`reports/BUG_REPORT.md`.
 
 ## 1. Files
 
@@ -107,7 +109,7 @@ restrictive storage policy.
 | Render | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Updates by email (optional). |
 | Render | `SUPABASE_EVIDENCE_BUCKET` | Bucket name (default `gigezee-evidence`). |
 | Render | `ALLOWED_ORIGINS` | Add the portal's address. |
-| Vercel (both projects) | `VITE_ADMIN_PORTAL_URL` | The portal's address. |
+| Vercel (customer app only) | `VITE_ADMIN_PORTAL_URL` | The portal's address, so `/admin` forwards there. |
 | Vercel (portal) | `VITE_BACKEND_URL`, the seven `VITE_FIREBASE_*` | Same values as the customer app. |
 
 ## 4. Test results
@@ -170,12 +172,14 @@ The eight workflows in the brief, as covered by `test_marketplace.py`:
 - **Older APKs and phone bookings keep app-side codes.** Turn on "Require
   server codes for every booking" once every phone runs the update. Phone
   bookings keep the code read out on the call.
-- **The customer app has no photo upload on complaints yet.** The API
-  accepts complaint evidence; the existing complaint screen needs a
-  picker.
-- **Firebase orders are still readable by any signed-in user** who knows
-  an order id (the gap noted in GO-LIVE §3). Codes are no longer on the
-  order, so this no longer exposes them.
+- **Complaint photos:** done in the QA pass. The complaint panel on the
+  customer's bill takes a photo or video when reporting and while the
+  complaint is open.
+- **Firebase orders readable by any signed-in user:** closed in the QA
+  pass for new orders, booking requests, chats and calls (BUG-04). It
+  needs the rollout in `reports/FINAL_QA_REPORT.md` §6; orders from older
+  app versions keep the old rule until `rulesConfig/legacyClients` is
+  set to false.
 - **The evidence retention purge is a button**, not a schedule.
 - **Refunds allow self-approval.** It is recorded in the audit log; a
   second approver can be enforced later.

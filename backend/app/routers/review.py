@@ -30,10 +30,11 @@ def create_review(
             detail="You can only review your own booking."
         )
 
-    # Check booking
+    # Check booking. Locked, so two taps (or this and the app's booking
+    # sync) can't both pass the duplicate check below.
     booking = db.query(Booking).filter(
         Booking.id == review_data.booking_id
-    ).first()
+    ).with_for_update().first()
 
     if not booking:
         raise HTTPException(

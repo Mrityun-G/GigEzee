@@ -46,6 +46,11 @@ const adminAtRoot = {
 export default defineConfig({
   plugins: [react(), adminAtRoot],
   server: { port: 5174, host: true },
+  // Its own dependency cache, apart from the customer app's
+  // (node_modules/.vite). Two dev servers sharing one cache invalidate each
+  // other's files ("504 Outdated Optimize Dep", a blank page). The browser
+  // tests run two portals at once and give each its own folder.
+  cacheDir: process.env.GIGEZEE_VITE_CACHE_DIR || 'node_modules/.vite-admin',
   build: {
     outDir: page('./admin-portal/dist'),
     emptyOutDir: true,

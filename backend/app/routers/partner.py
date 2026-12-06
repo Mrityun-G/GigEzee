@@ -10,6 +10,7 @@ from app import audit
 from app.auth import current_firebase_uid
 from app.authz import (
     has_permission,
+    is_admin,
     require_admin,
     require_own_partner,
     require_permission,
@@ -17,7 +18,8 @@ from app.authz import (
 )
 from app.database import get_db
 from app.escalations import is_deactivated, is_suspended
-from app.presence import mark_seen
+from app.presence import is_present, mark_seen
+from app.firebase_rtdb import link_partner_owner
 from app.models.partner import Partner
 from app.models.user import User
 from app.models.partner_document import ID_DOCUMENT_TYPES, PartnerDocument
@@ -106,7 +108,14 @@ def get_partner(
 ):
     # Accepts either partners.id or the partner's users.id. Customers read
     # this to see a helper's rate and experience before booking.
-    return get_partner_or_404(db, partner_id)
+    partner = get_partner_or_404(db, partner_id)
+
+    # The partner's app reads this before it listens for requests: make
+    # sure the database rules know this sign-in owns them (cached)
+    if partner.user_id == caller.id:
+        link_partner_owner(partner.id, caller.firebase_uid)
+
+    return partner
 
 # =========================================================
 # POLICE VERIFICATION
@@ -627,6 +636,38 @@ def get_partner_contact(
 
     if not owner:
         raise HTTPException(status_code=404, detail="Partner not found")
+
+    caller = db.query(User).filter(User.firebase_uid == firebase_uid).first()
+
+    if caller is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    # Their own number, a customer who has booked them, or a customer about
+    # to book them (they're online now, which booking needs). Not anyone
+    # walking the partner list: that would hand every partner's phone
+    # number to whoever asks.
+    has_booked = db.query(Booking.id).filter(
+        Booking.partner_id == partner.id,
+        Booking.user_id == caller.id
+    ).first() is not None
+
+    about_to_book = (
+        caller.role != "PARTNER"
+        and is_present(partner)
+        and not is_suspended(partner)
+        and not is_deactivated(partner)
+    )
+
+    if not (
+        owner.id == caller.id
+        or has_booked
+        or about_to_book
+        or is_admin(caller)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="You can see a partner's number once you book them."
+        )
 
     return {
         "partner_id": partner.id,

@@ -52,6 +52,18 @@ EXEMPT_PREFIXES = ("/health", "/ivr/twilio")
 # Paths that get the strict allowance regardless of method
 AUTH_PREFIXES = ("/users/sync", "/users/", "/client-errors")
 
+# Open to anyone, so counted by network address: a made-up bearer token
+# would otherwise be a fresh allowance on every request
+ADDRESS_COUNTED = ("/client-errors",)
+
+# How many proxies in front of the API append to X-Forwarded-For (Render:
+# one). The address that many places from the end is the one a proxy saw;
+# anything before it was sent by the caller and can be made up.
+try:
+    TRUSTED_PROXY_HOPS = max(int(_setting("GIGEZEE_TRUSTED_PROXY_HOPS", "1")), 0)
+except ValueError:
+    TRUSTED_PROXY_HOPS = 1
+
 
 def _bucket_for(request: Request) -> Optional[Tuple[str, int, int]]:
     path = request.url.path
@@ -71,20 +83,39 @@ def _bucket_for(request: Request) -> Optional[Tuple[str, int, int]]:
     return "read", *READ_LIMIT
 
 
+def client_address(request: Request) -> str:
+    """
+    The caller's address as the nearest trusted proxy saw it. Proxies
+    append to X-Forwarded-For, so its first entries are whatever the
+    caller chose to send; only the ones the proxies added can be trusted.
+    """
+    hops = [part.strip() for part in request.headers.get("X-Forwarded-For", "").split(",") if part.strip()]
+
+    if TRUSTED_PROXY_HOPS and len(hops) >= TRUSTED_PROXY_HOPS:
+        return hops[-TRUSTED_PROXY_HOPS]
+
+    return request.client.host if request.client else "unknown"
+
+
 def client_key(request: Request) -> str:
     """
     Who to count against. The signed-in user if we can tell cheaply,
-    otherwise the caller's address. Render and Vercel both sit behind a
-    proxy, so the first hop in X-Forwarded-For is the real client.
+    otherwise the caller's address.
     """
+    if request.url.path.startswith(ADDRESS_COUNTED):
+        return f"ip:{client_address(request)}"
+
     auth = request.headers.get("Authorization", "")
 
     if auth.lower().startswith("bearer "):
         # The token's own tail, not the uid: verifying the signature here
         # would double the crypto work on every single request. Tokens
-        # rotate hourly, which is fine for a per-minute window.
+        # rotate hourly, which is fine for a per-minute window. A made-up
+        # token only reaches routes that then refuse it.
         return f"t:{auth[-24:]}"
 
+    # Signed-out reads (the landing page's /config, /services): first hop,
+    # as before, so visitors behind one proxy address aren't lumped together
     forwarded = request.headers.get("X-Forwarded-For", "")
 
     if forwarded:

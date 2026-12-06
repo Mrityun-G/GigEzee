@@ -14,7 +14,7 @@ from app.app_config import setting
 from app.config import COMPLAINT_RESPONSE_HOURS
 from app.escalations import can_take_bookings
 from app.presence import presence_cutoff
-from app.firebase_rtdb import rtdb, to_db_key
+from app.firebase_rtdb import PHONE_CUSTOMER_UID, rtdb, to_db_key
 from app.models.booking import Booking
 from app.models.booking_detail import BookingDetail
 from app.models.escalation import Complaint
@@ -344,6 +344,9 @@ def create_phone_booking(
         "requestId": order_id,
         "partnerId": partner_id,
         "customerId": str(customer.id),
+        # No app, so no sign-in: keeps the order to its partner and the
+        # server under the database rules
+        "customerUid": PHONE_CUSTOMER_UID,
         "customerName": customer_name,
         "customerAvatar": "",
         "customerPhone": customer.phone or "",
@@ -556,6 +559,34 @@ def answer_extra_charge(order_id: str, charge_id: str, approve: bool) -> Optiona
         return None
 
     return float(updated.get("totalAmount") or 0)
+
+
+def record_rating(db: Session, order: dict, stars: int, feedback: str = "") -> bool:
+    """
+    Keep a phone customer's rating as a review. The app's booking sync only
+    takes a rating from the customer's own phone, and a phone customer has
+    no app, so the call records it here. False if the job isn't finished
+    or already has a review.
+    """
+    from app.models.review import Review
+
+    detail = db.query(BookingDetail).filter(
+        BookingDetail.firebase_order_id == order.get("orderId")
+    ).first()
+    booking = (
+        db.query(Booking).filter(Booking.id == detail.booking_id).with_for_update().first()
+        if detail else None
+    )
+
+    if booking is None or booking.status != "COMPLETED" or not 1 <= stars <= 5:
+        return False
+
+    if db.query(Review).filter(Review.booking_id == booking.id).first():
+        return False
+
+    db.add(Review(booking_id=booking.id, rating=stars, feedback=feedback or None))
+    db.commit()
+    return True
 
 
 def save_rating(order: dict, stars: int):

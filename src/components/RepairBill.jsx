@@ -1,5 +1,6 @@
 import React from 'react';
 import { formatRupees, halfRate } from '../lib/tax';
+import { safePhotoLink } from '../lib/repairPhoto';
 
 // The bill lines for a job: the total is the order's own figure, the lines
 // explain it. Orders made before servicePrice/trustFee were stored fall
@@ -54,15 +55,15 @@ export const RepairBill = ({ order, fallbackTrustFee = 0 }) => {
 
   return (
     <div className="flex flex-col gap-3">
-      {order?.repairPhotoUrl && (
+      {safePhotoLink(order?.repairPhotoUrl) && (
         <a
-          href={order.repairPhotoUrl}
+          href={safePhotoLink(order.repairPhotoUrl)}
           target="_blank"
           rel="noreferrer"
           className="block"
         >
           <img
-            src={order.repairPhotoUrl}
+            src={safePhotoLink(order.repairPhotoUrl)}
             alt="Finished repair"
             className="w-full max-h-56 object-contain bg-slate-50 border border-slate-100"
           />

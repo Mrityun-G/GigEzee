@@ -9,6 +9,7 @@ import { RepairBill } from '../components/RepairBill';
 import { useSecondsLeft } from '../lib/useSecondsLeft';
 import { relationLabel } from '../lib/bookFor';
 import { CustomerCodePanel } from '../components/CustomerCodePanel';
+import { safePhotoLink } from '../lib/repairPhoto';
 
 export const LiveTrackingScreen = () => {
   const {
@@ -297,10 +298,10 @@ export const LiveTrackingScreen = () => {
                       <span className="text-sm font-extrabold text-[#0b1c30] shrink-0">₹{charge.amount}</span>
                     </div>
 
-                    {charge.photoUrl && (
-                      <a href={charge.photoUrl} target="_blank" rel="noreferrer" className="block">
+                    {safePhotoLink(charge.photoUrl) && (
+                      <a href={safePhotoLink(charge.photoUrl)} target="_blank" rel="noreferrer" className="block">
                         <img
-                          src={charge.photoUrl}
+                          src={safePhotoLink(charge.photoUrl)}
                           alt={charge.item}
                           className="w-full max-h-40 object-contain bg-slate-50"
                         />
