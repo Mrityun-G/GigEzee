@@ -26,6 +26,7 @@ export const ChatModal = () => {
     isChatOpen,
     setIsChatOpen,
     chatPartner,
+    setChatPartner,
     messages,
     sendChatMessage,
     sendChatVideo,
@@ -66,39 +67,126 @@ export const ChatModal = () => {
 
   // Support either a contact name string or a contact object.
   // 'GigEzee Customer' is the app's placeholder, not a real name.
+  const realName = (name) =>
+    name && name !== 'GigEzee Customer' ? name : '';
+
   const explicitName =
     typeof chatPartner === 'string'
-      ? chatPartner !== 'GigEzee Customer' && chatPartner
-      : chatPartner?.name ||
-        chatPartner?.partnerName ||
-        chatPartner?.customerName;
+      ? realName(chatPartner)
+      : realName(
+          chatPartner?.name ||
+            chatPartner?.partnerName ||
+            chatPartner?.customerName
+        );
 
   const partnerName =
     explicitName ||
     orderContact?.name ||
     'GigEzee User';
 
+  // Is this chat with the other person on the current booking? IDs
+  // decide when both sides have one (two partners can share a name);
+  // otherwise the name does.
+  const explicitId =
+    typeof chatPartner === 'object' && chatPartner
+      ? (myRole === 'member' ? chatPartner.partnerId : chatPartner.customerId) || null
+      : null;
+
+  const orderContactId =
+    myRole === 'member' ? activeOrder?.partnerId : activeOrder?.customerId;
+
+  const isOrderContact =
+    Boolean(orderContact) &&
+    (explicitId && orderContactId
+      ? String(explicitId) === String(orderContactId)
+      : !explicitName || explicitName === orderContact.name);
+
   // Numbers come from the booking, not from the helper list: a
   // partner's phone isn't handed out before there's a job between
   // them. Chatting before booking has no number, and the button
-  // below goes quiet rather than dialling something made up.
+  // below goes quiet rather than dialling someone else on the booking.
   const partnerPhone =
     (typeof chatPartner === 'object' && chatPartner
       ? chatPartner.phone || chatPartner.phone_number || ''
       : '') ||
-    orderContact?.phone ||
+    (isOrderContact ? orderContact.phone : '') ||
     '';
 
   const partnerAvatar =
     (typeof chatPartner === 'object' && chatPartner
       ? chatPartner.avatar || chatPartner.profilePhoto || chatPartner.photo
       : '') ||
-    (!explicitName || explicitName === orderContact?.name
-      ? orderContact?.avatar
-      : '') ||
+    (isOrderContact ? orderContact.avatar : '') ||
     '';
 
-  const isOrderContact = !explicitName || explicitName === orderContact?.name;
+  // Messages travel only between the two people on one booking, through
+  // chats/<order> in Firebase. Anything else has nobody on the other end.
+  const canMessage = Boolean(
+    isFirebaseConfigured && activeOrder?.orderId && isOrderContact
+  );
+
+  // The member can write as soon as the request is sent; the partner
+  // reads it once they accept
+  const awaitingAccept =
+    canMessage &&
+    myRole === 'member' &&
+    activeOrder?.bookingStatus === 'PENDING';
+
+  // Why this chat can't send, shown in place of the messages
+  const lockedReason = canMessage
+    ? null
+    : !isFirebaseConfigured
+      ? {
+          icon: 'cloud_off',
+          status: 'Chat unavailable',
+          title: "Chat isn't available right now",
+          body: 'Please check your connection and try again later.'
+        }
+      : !activeOrder?.orderId
+        ? myRole === 'partner'
+          ? {
+              icon: 'forum',
+              status: 'No active job',
+              title: 'No active job',
+              body: 'When you accept a job, you can chat with that customer here.'
+            }
+          : {
+              icon: 'forum',
+              status: 'Not booked yet',
+              title: 'Book to start chatting',
+              body: 'Chat opens once you book a partner. They see your messages after they accept the booking.'
+            }
+        : myRole === 'partner'
+          ? {
+              icon: 'lock',
+              status: 'Not on your current job',
+              title: 'Chat is for your current job',
+              body: 'You can message the customer on the job you accepted.'
+            }
+          : {
+              icon: 'lock',
+              status: 'Not booked yet',
+              title: 'Chat is for your current booking',
+              body: 'You can message the partner you booked. To chat with someone else, book them first.'
+            };
+
+  // Switch this chat to the other person on the booking
+  const openOrderChat = () => {
+    setChatPartner(
+      myRole === 'member'
+        ? {
+            name: activeOrder.helperName,
+            avatar: activeOrder.helperAvatar || '',
+            partnerId: activeOrder.partnerId,
+            isVerified: Boolean(activeOrder.helperVerified)
+          }
+        : {
+            name: activeOrder.customerName || 'GigEzee Customer',
+            avatar: activeOrder.customerAvatar || '',
+            customerId: activeOrder.customerId
+          }
+    );
+  };
 
   // The Verified Partner tag: only for a partner whose ID documents
   // GigEzee staff approved, and only on the member's side
@@ -111,9 +199,7 @@ export const ChatModal = () => {
 
   // A video call goes to the other person on the booking, so it needs
   // one, and this chat has to be with them
-  const canCall =
-    Boolean(isFirebaseConfigured && activeOrder?.orderId && isOrderContact) &&
-    canVideoCall();
+  const canCall = canMessage && canVideoCall();
 
   // The partner's ID, so a customer can see the bills for their work
   const chatPartnerId =
@@ -181,8 +267,10 @@ export const ChatModal = () => {
 
     if (!inputText.trim()) return;
 
-    sendChatMessage(inputText);
-    setInputText('');
+    // Kept in the box when it couldn't be sent
+    if (sendChatMessage(inputText) !== false) {
+      setInputText('');
+    }
   };
 
   const handleQuickReply = (reply) => {
@@ -263,15 +351,17 @@ export const ChatModal = () => {
                 textClassName="text-sm"
               />
 
-              <span
-                className="
-                  absolute bottom-0 right-0
-                  w-3 h-3
-                  bg-emerald-500
-                  rounded-full
-                  ring-2 ring-white
-                "
-              />
+              {canMessage && (
+                <span
+                  className="
+                    absolute bottom-0 right-0
+                    w-3 h-3
+                    bg-emerald-500
+                    rounded-full
+                    ring-2 ring-white
+                  "
+                />
+              )}
             </div>
 
             <div className="min-w-0">
@@ -307,6 +397,15 @@ export const ChatModal = () => {
                 </span>
                 )}
 
+              {lockedReason ? (
+                <p className="text-[11px] text-slate-500 font-medium truncate min-w-0">
+                  {lockedReason.status}
+                </p>
+              ) : awaitingAccept ? (
+                <p className="text-[11px] text-amber-700 font-medium truncate min-w-0">
+                  Waiting to accept
+                </p>
+              ) : (
               <p
                 className="
                   text-[11px]
@@ -329,11 +428,12 @@ export const ChatModal = () => {
                 {partnerVehicle
                   ? `Active on ${partnerVehicle}`
                   : 'Active on GigEzee'}
-                
+
                 {partnerDistance
                   ? ` (${partnerDistance})`
                   : ''}
               </p>
+              )}
               </div>
             </div>
           </div>
@@ -481,6 +581,39 @@ export const ChatModal = () => {
               <BillingHistory partnerId={chatPartnerId} />
             )}
           </div>
+        ) : lockedReason ? (
+          /* Not linked to a booking: say why, instead of an input that
+             sends to nobody */
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-6 flex flex-col items-center justify-center text-center bg-[#f8f9ff]">
+            <div className="w-14 h-14 rounded-full bg-[#eff4ff] text-[#a14000] flex items-center justify-center mb-3 shrink-0">
+              <span className="material-symbols-outlined text-[28px]">
+                {lockedReason.icon}
+              </span>
+            </div>
+
+            <h4 className="text-base font-bold text-[#0b1c30]">
+              {lockedReason.title}
+            </h4>
+
+            <p className="mt-1.5 text-sm text-slate-500 max-w-[300px] leading-relaxed">
+              {lockedReason.body}
+            </p>
+
+            {isFirebaseConfigured && orderContact && !isOrderContact && (
+              <button
+                type="button"
+                onClick={openOrderChat}
+                className="mt-5 max-w-full px-5 py-2.5 rounded-full bg-[#ff6a00] hover:bg-[#a14000] text-white text-sm font-bold shadow-md active:scale-95 transition-all flex items-center gap-2"
+              >
+                <span className="material-symbols-outlined text-[18px] shrink-0">
+                  chat
+                </span>
+                <span className="truncate">
+                  {`Chat with ${orderContact.name || 'GigEzee Customer'}`}
+                </span>
+              </button>
+            )}
+          </div>
         ) : (
         <>
         {/* Messages List */}
@@ -513,6 +646,14 @@ export const ChatModal = () => {
                 : 'Encrypted neighborhood chat'}
             </span>
           </div>
+
+          {awaitingAccept && (
+            <div className="flex justify-center">
+              <span className="max-w-[90%] text-[11px] leading-snug bg-amber-50 text-amber-800 border border-amber-200 px-3 py-1.5 rounded-xl font-medium text-center">
+                Your partner sees these messages once they accept the booking.
+              </span>
+            </div>
+          )}
 
           {messages.map((msg) => msg.type === 'call' ? (
             <div key={msg.id} className="flex justify-center">

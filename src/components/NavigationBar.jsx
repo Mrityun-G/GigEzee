@@ -2,13 +2,20 @@ import React from 'react';
 import { useApp } from '../context/AppContext';
 
 export const NavigationBar = () => {
-  const { activeTab, setActiveTab, navigateTo, hasLiveRequest, setIsChatOpen } = useApp();
+  const { activeTab, setActiveTab, navigateTo, hasLiveRequest, setIsChatOpen, setChatPartner } = useApp();
+
+  // The Chat tab opens the chat with the partner on the current booking,
+  // not whichever partner card was tapped last
+  const openBookingChat = () => {
+    setChatPartner(null);
+    setIsChatOpen(true);
+  };
 
   const navItems = [
     { id: 'home', label: 'Home', icon: 'home', screen: 'home' },
     { id: 'search', label: 'Search', icon: 'search', screen: 'search' },
     { id: 'requests', label: 'Requests', icon: 'fact_check', screen: 'tracking', badge: hasLiveRequest },
-    { id: 'chat', label: 'Chat', icon: 'chat_bubble', action: () => setIsChatOpen(true) },
+    { id: 'chat', label: 'Chat', icon: 'chat_bubble', action: openBookingChat },
     { id: 'profile', label: 'Profile', icon: 'person', screen: 'profile' }
   ];
 

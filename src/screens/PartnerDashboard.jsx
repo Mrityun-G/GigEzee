@@ -2390,7 +2390,8 @@ export const PartnerDashboard = () => {
           <PartnerReportProblem order={activeOrder} showToast={showToast} />
         )}
 
-        {!isPhoneBooking && (
+        {/* Only with a job: the chat is the one for that booking */}
+        {!isPhoneBooking && activeOrder?.orderId && (
         <button
           onClick={() => {
             setChatPartner({
