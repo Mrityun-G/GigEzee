@@ -47,25 +47,39 @@ service firebase.storage {
     // ---------------------------------------------------------------
     // Job photos - the partner uploads them, the customer sees them on
     // the bill. Both sides are signed in, so a sign-in is the gate.
+    //
+    // Upload-only (security audit, 6 Dec 2026). The app names every
+    // file with the time it was taken and never replaces or removes
+    // one, so a photo can be added but not overwritten or deleted.
+    // Before, any signed-in user could swap the evidence on anyone's
+    // job (deleting was refused, but only by accident). An upload to a path that is already taken counts
+    // as a "create" in Storage rules, hence resource == null. Only
+    // the three photo types the app makes are accepted (an SVG
+    // "image" can carry a script).
     // ---------------------------------------------------------------
     match /repairPhotos/{orderId}/{photo=**} {
-      allow read: if signedIn();
+      // One file at a time (the app keeps each photo's link); a folder
+      // can't be listed, so knowing an order id doesn't reveal its photos
+      allow get: if signedIn();
 
-      allow write: if signedIn()
-                   && request.resource.contentType.matches('image/.*')
-                   && under(5);
+      allow create: if signedIn()
+                    && resource == null
+                    && request.resource.contentType.matches('image/(jpeg|png|webp)')
+                    && under(5);
     }
 
     // ---------------------------------------------------------------
     // Chat videos - either side of the booking records or picks one;
     // both are signed in. Capped so a clip stays sendable on mobile data.
+    // Upload-only, for the same reason as job photos.
     // ---------------------------------------------------------------
     match /chatVideos/{orderKey}/{video=**} {
-      allow read: if signedIn();
+      allow get: if signedIn();
 
-      allow write: if signedIn()
-                   && request.resource.contentType.matches('video/.*')
-                   && under(50);
+      allow create: if signedIn()
+                    && resource == null
+                    && request.resource.contentType.matches('video/.*')
+                    && under(50);
     }
 
     // ---------------------------------------------------------------

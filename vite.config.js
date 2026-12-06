@@ -4,8 +4,19 @@ import react from '@vitejs/plugin-react';
 
 const page = (file) => fileURLToPath(new URL(file, import.meta.url));
 
+// Debug logging (console.log/info/debug) prints whole bookings: customer
+// names, phone numbers and addresses. Anyone holding the phone, or a
+// browser extension, can read the console, so built apps drop those calls
+// (security audit, 6 Dec 2026). Warnings and errors stay; the dev server
+// keeps everything.
+const dropDebugLogging = (command) =>
+  command === 'build'
+    ? { pure: ['console.log', 'console.info', 'console.debug'] }
+    : undefined;
+
 // https://vitejs.dev/config/
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  esbuild: dropDebugLogging(command),
   plugins: [react()],
   server:
   {
@@ -41,4 +52,4 @@ export default defineConfig({
       }
     }
   }
-});
+}));

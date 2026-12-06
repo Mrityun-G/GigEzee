@@ -345,11 +345,14 @@ CREATE INDEX IF NOT EXISTS ix_financial_ledger_created_at ON financial_ledger (c
 
 -- The ledger is append-only. A wrong entry is corrected with a new
 -- ADJUSTMENT journal, never by editing or deleting a line.
+-- search_path is pinned (security audit, 6 Dec 2026) so the function can
+-- never pick up a same-named object someone creates in another schema;
+-- Supabase's linter flags functions without it. The body names no table.
 CREATE OR REPLACE FUNCTION gigezee_ledger_is_append_only() RETURNS trigger AS $$
 BEGIN
     RAISE EXCEPTION 'financial_ledger is append-only: post an adjustment instead of %', TG_OP;
 END;
-$$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql SET search_path = '';
 
 DROP TRIGGER IF EXISTS financial_ledger_append_only ON financial_ledger;
 CREATE TRIGGER financial_ledger_append_only
