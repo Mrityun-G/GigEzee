@@ -29,6 +29,7 @@ import json
 import os
 import secrets as pysecrets
 import sys
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -741,10 +742,26 @@ check("a Super Admin can, with a 24-hour summary",
 
 security_events.reset_throttle()
 security_events.WRITE_IN_BACKGROUND = True
+# The test database is one SQLite connection shared by every thread, so the
+# writer's insert and this test's reads mustn't overlap: one session closing
+# rolls back the other's insert. The writer is held until the first check
+# has read the table, then released.
+real_save = security_events._save
+release_writer = threading.Event()
+
+
+def held_save(rows):
+    release_writer.wait(5)
+    real_save(rows)
+
+
+security_events._save = held_save
 security_events.record("test.background", facts={"ip_address": "192.0.2.50"})
 check("in production an event is only queued: the request never waits for the database",
       len(events("test.background")) == 0, len(events("test.background")))
+release_writer.set()
 security_events.flush()
+security_events._save = real_save
 check("...and the background writer saves it", len(events("test.background")) == 1, len(events("test.background")))
 security_events.WRITE_IN_BACKGROUND = False
 
