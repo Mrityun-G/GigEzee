@@ -1,11 +1,14 @@
 import { lazy } from 'react';
+import { loadOrReload } from '../../lib/chunkReload';
 import {
   Activity, BadgeCheck, Bell, BookOpenCheck, CalendarCheck, Camera, ClipboardCheck, Database,
   FileDown, FileSearch, Gift, Gauge, IndianRupee, KeyRound, LayoutDashboard, LifeBuoy, MapPin, MessageSquareWarning,
   ReceiptText, RotateCcw, ScrollText, Settings, ShieldAlert, ShieldCheck, Siren, Sparkles, Star, UserCheck, Users, Wallet, Wrench
 } from 'lucide-react';
 
-const section = (load) => lazy(load);
+// A portal tab opened before a release reloads once to pick it up,
+// instead of failing to download a section that has moved
+const section = (load) => lazy(loadOrReload(load));
 
 export const GROUPS = [
   { id: 'main', title: null },
