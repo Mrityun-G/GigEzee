@@ -35,9 +35,20 @@
   Deploy:  firebase deploy --only database
 
   chats/<order key>/messages   the booking chat: text, video clips
-                               (links to Storage) and call notes
+                               (links to Storage) and call notes.
+                               Append-only (security audit, 6 Dec 2026):
+                               a message can be added but never edited or
+                               deleted, and its sender has to be the person
+                               writing it ('member' = the customer, 'partner'
+                               = the partner). Old-app orders can't tell the
+                               two apart, so either sender is accepted there.
   calls/<order key>            the handshake for a live video call;
                                the call itself goes phone to phone
+  liveLocations/<order key>    the partner's live GPS while on the way.
+                               Only the job's partner writes it; only the
+                               two people on the job read it. Before the
+                               6 Dec 2026 audit this tree had no rule, so
+                               the root "false" blocked live tracking.
 
   orderVerifications/<order id>  arrival, start and completion times the
                                  backend verified with the customer's code.
@@ -143,9 +154,19 @@
     "chats": {
       "$orderKey": {
         ".read": "auth != null && (root.child('orders').child($orderKey).child('customerUid').val() === auth.uid || (root.child('orders').child($orderKey).child('partnerId').isString() && root.child('partnerOwners').child(root.child('orders').child($orderKey).child('partnerId').val()).val() === auth.uid) || (!root.child('orders').child($orderKey).child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))",
-        ".write": "auth != null && (root.child('orders').child($orderKey).child('customerUid').val() === auth.uid || (root.child('orders').child($orderKey).child('partnerId').isString() && root.child('partnerOwners').child(root.child('orders').child($orderKey).child('partnerId').val()).val() === auth.uid) || (!root.child('orders').child($orderKey).child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))",
         "messages": {
           "$messageId": {
+            ".write": "auth != null && !data.exists() && newData.exists() && (root.child('orders').child($orderKey).child('customerUid').val() === auth.uid || (root.child('orders').child($orderKey).child('partnerId').isString() && root.child('partnerOwners').child(root.child('orders').child($orderKey).child('partnerId').val()).val() === auth.uid) || (!root.child('orders').child($orderKey).child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))",
+            ".validate": "newData.hasChildren(['sender', 'ts']) && ((newData.child('sender').val() === 'member' && (root.child('orders').child($orderKey).child('customerUid').val() === auth.uid || (!root.child('orders').child($orderKey).child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))) || (newData.child('sender').val() === 'partner' && ((root.child('orders').child($orderKey).child('partnerId').isString() && root.child('partnerOwners').child(root.child('orders').child($orderKey).child('partnerId').val()).val() === auth.uid) || (!root.child('orders').child($orderKey).child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))))",
+            "sender": {
+              ".validate": "newData.isString()"
+            },
+            "ts": {
+              ".validate": "newData.isNumber()"
+            },
+            "time": {
+              ".validate": "newData.isString() && newData.val().length <= 40"
+            },
             "text": {
               ".validate": "newData.isString() && newData.val().length <= 2000"
             },
@@ -155,10 +176,47 @@
             "videoUrl": {
               ".validate": "newData.isString() && newData.val().length <= 2048 && newData.val().beginsWith('https://')"
             },
+            "videoType": {
+              ".validate": "newData.isString() && newData.val().length <= 100"
+            },
+            "size": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "callResult": {
+              ".validate": "newData.isString() && newData.val().matches(/^(completed|declined|missed)$/)"
+            },
             "durationSec": {
               ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 86400"
+            },
+            "$other": {
+              ".validate": false
             }
           }
+        }
+      }
+    },
+    "liveLocations": {
+      "$orderKey": {
+        ".read": "auth != null && (root.child('orders').child($orderKey).child('customerUid').val() === auth.uid || (root.child('orders').child($orderKey).child('partnerId').isString() && root.child('partnerOwners').child(root.child('orders').child($orderKey).child('partnerId').val()).val() === auth.uid) || (!root.child('orders').child($orderKey).child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))",
+        ".write": "auth != null && ((root.child('orders').child($orderKey).child('partnerId').isString() && root.child('partnerOwners').child(root.child('orders').child($orderKey).child('partnerId').val()).val() === auth.uid) || (!root.child('orders').child($orderKey).child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))",
+        ".validate": "newData.hasChildren(['lat', 'lng', 'updatedAt'])",
+        "lat": {
+          ".validate": "newData.isNumber() && newData.val() >= -90 && newData.val() <= 90"
+        },
+        "lng": {
+          ".validate": "newData.isNumber() && newData.val() >= -180 && newData.val() <= 180"
+        },
+        "heading": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 360"
+        },
+        "speed": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000"
+        },
+        "updatedAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
         }
       }
     },

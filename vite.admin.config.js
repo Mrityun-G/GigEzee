@@ -43,7 +43,15 @@ const adminAtRoot = {
 //   npm run build:admin   ->   admin-portal/dist
 //
 // admin-portal/vercel.json deploys that folder; see docs/ADMIN-PORTAL.md.
-export default defineConfig({
+// Built portals drop console.log/info/debug, like the customer app
+// (vite.config.js): debug output can carry staff and customer details.
+const dropDebugLogging = (command) =>
+  command === 'build'
+    ? { pure: ['console.log', 'console.info', 'console.debug'] }
+    : undefined;
+
+export default defineConfig(({ command }) => ({
+  esbuild: dropDebugLogging(command),
   plugins: [react(), adminAtRoot],
   server: { port: 5174, host: true },
   // Its own dependency cache, apart from the customer app's
@@ -64,4 +72,4 @@ export default defineConfig({
       }
     }
   }
-});
+}));

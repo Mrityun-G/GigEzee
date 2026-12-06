@@ -1332,8 +1332,10 @@ const hasLiveRequest = Boolean(
             {
               lat: latitude,
               lng: longitude,
-              heading: heading ?? null,
-              speed: speed ?? null,
+              // A phone standing still reports heading as NaN, which
+              // Firebase refuses to store (the whole update would fail)
+              heading: Number.isFinite(heading) ? heading : null,
+              speed: Number.isFinite(speed) ? speed : null,
               updatedAt: Date.now()
             }
           );

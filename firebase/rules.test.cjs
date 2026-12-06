@@ -112,12 +112,39 @@ const adminPut = async (path, value) => {
   check('order: a hosted photo link is accepted', await can(() => update(ref(pa.db, 'orders/o1'), { repairPhotoUrl: 'https://api.example.com/photos/1' })));
   check("order: the app's inline photo copy is accepted", await can(() => set(ref(pa.db, 'orders/o1/extraCharges/x2'), { item: 'Pipe', amount: 50, photoUrl: 'data:image/jpeg;base64,AAAA' })));
 
-  // Chats, calls and verifications follow their order
-  check('chat: the customer and the partner talk', await can(() => set(ref(c1.db, 'chats/o1/messages/m1'), { text: 'hi', type: 'text' })) && await can(() => read(pa.db, 'chats/o1')));
-  check("chat: a stranger can't read or write it", !(await can(() => read(c2.db, 'chats/o1'))) && !(await can(() => set(ref(c2.db, 'chats/o1/messages/m2'), { text: 'x', type: 'text' }))));
+  // Chats, calls and verifications follow their order. Messages are the
+  // shapes the app writes (AppContext sendChatMessage / sendChatVideo,
+  // VideoCall's call note).
+  const textMsg = (sender, text = 'hi') => ({ sender, text, time: '10:30 AM', ts: Date.now() });
+  check('chat: the customer and the partner talk', await can(() => set(ref(c1.db, 'chats/o1/messages/m1'), textMsg('member'))) && await can(() => read(pa.db, 'chats/o1')));
+  check('chat: the partner replies', await can(() => set(ref(pa.db, 'chats/o1/messages/m2'), textMsg('partner', 'On my way'))) && await can(() => read(c1.db, 'chats/o1')));
+  check('chat: a video clip message is accepted', await can(() => set(ref(pa.db, 'chats/o1/messages/m3'), { sender: 'partner', type: 'video', text: '', time: '10:31 AM', videoUrl: 'https://firebasestorage.googleapis.com/v0/b/x/o/chatVideos%2Fo1%2F1.mp4', videoType: 'video/mp4', size: 123456, ts: Date.now() })));
+  check("chat: the caller's call note is accepted", await can(() => set(ref(c1.db, 'chats/o1/messages/m4'), { type: 'call', sender: 'member', text: '', callResult: 'completed', durationSec: 42, time: '10:32 AM', ts: Date.now() })));
+  check("chat: a stranger can't read or write it", !(await can(() => read(c2.db, 'chats/o1'))) && !(await can(() => set(ref(c2.db, 'chats/o1/messages/m9'), textMsg('member', 'x')))));
+  check("chat: the customer can't post as the partner", !(await can(() => set(ref(c1.db, 'chats/o1/messages/m10'), textMsg('partner', 'Job is free today')))));
+  check("chat: the partner can't post as the customer", !(await can(() => set(ref(pa.db, 'chats/o1/messages/m11'), textMsg('member', 'Pay cash instead')))));
+  check("chat: a sent message can't be edited", !(await can(() => set(ref(pa.db, 'chats/o1/messages/m1'), textMsg('member', 'changed')))) && !(await can(() => update(ref(c1.db, 'chats/o1/messages/m1'), { text: 'changed' }))));
+  check("chat: a sent message can't be deleted", !(await can(() => remove(ref(pa.db, 'chats/o1/messages/m1')))) && !(await can(() => remove(ref(c1.db, 'chats/o1/messages/m2')))));
+  check("chat: the conversation can't be wiped or replaced", !(await can(() => remove(ref(c1.db, 'chats/o1')))) && !(await can(() => set(ref(pa.db, 'chats/o1/messages'), { m1: textMsg('partner', 'x') }))));
+  check('chat: a message with no sender, or an unknown field, is refused', !(await can(() => set(ref(c1.db, 'chats/o1/messages/m12'), { text: 'x', ts: 1 }))) && !(await can(() => set(ref(c1.db, 'chats/o1/messages/m13'), { ...textMsg('member'), blob: 'x' }))));
+  const kept = (await read(c1.db, 'chats/o1/messages/m1')).val();
+  check('chat: ...and the first message is still what was sent', kept && kept.text === 'hi' && kept.sender === 'member');
   check("call: a stranger can't ring in on it", !(await can(() => set(ref(c2.db, 'calls/o1'), { status: 'ringing', fromName: 'x' }))));
   await adminPut('orderVerifications/o1/arrivalAt', '2026-12-02T10:00:00Z');
   check("verification: the customer sees it, a stranger doesn't", await can(() => read(c1.db, 'orderVerifications/o1')) && !(await can(() => read(c2.db, 'orderVerifications/o1'))));
+
+  // Live GPS (AppContext startLiveLocationSharing): the partner writes,
+  // the two people on the job read. Before the audit this tree had no
+  // rule at all, so the root's "false" blocked it.
+  const here = { lat: 12.9716, lng: 77.5946, heading: 90, speed: 4.2, updatedAt: Date.now() };
+  check("location: the job's partner shares live GPS", await can(() => set(ref(pa.db, 'liveLocations/o1'), here)));
+  check('location: ...also when standing still (no heading or speed)', await can(() => set(ref(pa.db, 'liveLocations/o1'), { lat: 12.97, lng: 77.59, heading: null, speed: null, updatedAt: Date.now() })));
+  check('location: the customer follows it', await can(() => read(c1.db, 'liveLocations/o1')) && await can(() => read(pa.db, 'liveLocations/o1')));
+  check("location: a stranger or another partner can't see it", !(await can(() => read(c2.db, 'liveLocations/o1'))) && !(await can(() => read(pb.db, 'liveLocations/o1'))));
+  check("location: nobody else can fake the partner's position", !(await can(() => set(ref(c1.db, 'liveLocations/o1'), here))) && !(await can(() => set(ref(pb.db, 'liveLocations/o1'), here))) && !(await can(() => set(ref(c2.db, 'liveLocations/o1'), here))));
+  check('location: impossible or extra values are refused', !(await can(() => set(ref(pa.db, 'liveLocations/o1'), { ...here, lat: 123 }))) && !(await can(() => set(ref(pa.db, 'liveLocations/o1'), { ...here, heading: 400 }))) && !(await can(() => set(ref(pa.db, 'liveLocations/o1'), { ...here, note: 'x' }))) && !(await can(() => set(ref(pa.db, 'liveLocations/o1'), { lng: 77.5, updatedAt: 1 }))));
+  check("location: the customer can't remove it", !(await can(() => remove(ref(c1.db, 'liveLocations/o1')))));
+  check('location: the partner stops sharing', await can(() => remove(ref(pa.db, 'liveLocations/o1'))));
 
   // The owner map is the server's
   check('owners: a partner can check their own entry', await can(() => read(pa.db, 'partnerOwners/pA')));
@@ -125,8 +152,12 @@ const adminPut = async (path, value) => {
 
   // Older apps: orders without customerUid keep working until the switch is off
   check('legacy app: an order with no customerUid still works for now', await can(() => set(ref(c2.db, 'orders/old1'), { orderId: 'old1', partnerId: 'pA', currentStep: 1, totalAmount: 400, safetyPin: '1' })) && await can(() => read(c1.db, 'orders/old1')));
+  check('legacy app: both sides still chat on an old order', await can(() => set(ref(c2.db, 'chats/old1/messages/m1'), textMsg('member'))) && await can(() => set(ref(pa.db, 'chats/old1/messages/m2'), textMsg('partner'))));
+  check('legacy app: ...but old-order messages are append-only too', !(await can(() => set(ref(c2.db, 'chats/old1/messages/m1'), textMsg('member', 'changed')))) && !(await can(() => remove(ref(c2.db, 'chats/old1/messages/m2')))));
+  check('legacy app: live GPS still works on an old order', await can(() => set(ref(pa.db, 'liveLocations/old1'), here)) && await can(() => read(c2.db, 'liveLocations/old1')));
   await adminPut('rulesConfig/legacyClients', false);
   check('legacy app: with the switch off, old orders are closed to strangers', !(await can(() => read(c1.db, 'orders/old1'))) && await can(() => read(pa.db, 'orders/old1')));
+  check('legacy app: ...and so are their chat and live GPS', !(await can(() => read(c1.db, 'chats/old1'))) && !(await can(() => read(c1.db, 'liveLocations/old1'))) && !(await can(() => set(ref(c1.db, 'liveLocations/old1'), here))) && await can(() => set(ref(pa.db, 'liveLocations/old1'), here)));
   check('legacy app: ...and an order without customerUid is refused', !(await can(() => set(ref(c2.db, 'orders/old2'), { orderId: 'old2', partnerId: 'pA', currentStep: 1, totalAmount: 400, safetyPin: '1' }))));
   await adminPut('rulesConfig/legacyClients', null);
 
