@@ -335,6 +335,12 @@ def booking_timeline(booking_id: str, admin: User = Depends(require_admin), db: 
     for row in db.query(ServiceEvidence).filter(ServiceEvidence.booking_id == booking.id):
         add(row.created_at, "evidence", f"{row.stage.title()} {row.file_type.lower()} added",
             f"{row.category.replace('_', ' ').lower()}" + (f" · {row.notes}" if row.notes else ""), row.uploader_role)
+        if row.edited_at:
+            add(row.edited_at, "evidence", f"{row.stage.title()} {row.file_type.lower()}: label or note changed by the uploader",
+                f"{row.category.replace('_', ' ').lower()}", row.uploader_role)
+        if row.withdrawn_at:
+            add(row.withdrawn_at, "evidence", f"{row.stage.title()} {row.file_type.lower()} removed by the uploader",
+                "Kept for staff; no longer counts towards the job's photos", row.uploader_role)
         if row.reviewed_at:
             add(row.reviewed_at, "evidence", f"Evidence {row.status.lower().replace('_', ' ')}", row.review_note, row.reviewed_by)
 
