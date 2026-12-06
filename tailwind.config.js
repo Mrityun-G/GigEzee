@@ -1,3 +1,5 @@
+import plugin from 'tailwindcss/plugin';
+
 // Imported tailwind configuration!
 export default 
 {
@@ -151,5 +153,24 @@ export default
       }
     },
   },
-  plugins: [],
+  plugins: [
+    // Where the app is shown. Variants, not screens: object screens would
+    // switch off the min-[...]/max-[...] variants. Added after the core
+    // variants, so they win over sm:, md: and min-[...].
+    plugin(({ addVariant }) => {
+      // A desktop browser (mouse, wide window): the app is drawn inside a
+      // phone frame. Phones and tablets are touch screens, so they never
+      // match; there the app fills the whole screen.
+      addVariant('frame', '@media (min-width: 640px) and (hover: hover) and (pointer: fine)');
+
+      // A tablet: a big touch screen, where screens can spread out. Never
+      // inside the desktop frame (mouse), nor a phone on its side (too
+      // short). Width-only classes like md: would also fire inside the
+      // 430px desktop frame, because they test the browser window.
+      addVariant('tab', [
+        '@media (min-width: 600px) and (min-height: 600px) and (hover: none)',
+        '@media (min-width: 600px) and (min-height: 600px) and (pointer: coarse)'
+      ]);
+    })
+  ],
 }

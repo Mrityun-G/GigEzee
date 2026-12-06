@@ -232,7 +232,7 @@ export const NearbyMapScreen = () => {
         ))}
       </div>
 
-      <div className="relative flex-1 min-h-[62vh] mx-4 mb-3 rounded-2xl overflow-hidden border border-slate-200 shadow-xs">
+      <div className="relative flex-1 min-h-[62vh] supports-[height:1dvh]:min-h-[62dvh] mx-4 mb-3 rounded-2xl overflow-hidden border border-slate-200 shadow-xs">
         <div className="absolute inset-0 z-0">
           <MapContainer
             center={userCoords || FALLBACK_CENTER}

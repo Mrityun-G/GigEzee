@@ -2,26 +2,33 @@ import React from 'react';
 
 // overlay renders over the whole phone screen (e.g. the chat), so it
 // stays inside the frame instead of covering the browser window.
-// On a real phone (narrower than Tailwind's sm, 640px) the app fills the
-// screen; the device frame and fake home bar are only drawn on desktop.
+//
+// On phones and tablets the app fills the screen exactly: the shell is the
+// visible height (app-viewport, 100dvh), and the page itself never scrolls,
+// only the screen inside it. A taller shell (100vh is the height with the
+// browser's address bar hidden) let the page shift under the address bar
+// and showed a dark strip over the bottom of the app.
+//
+// On a desktop browser (the frame: breakpoint) the app is drawn inside a
+// phone frame instead, with a fake home bar.
 export const MobileFrame = ({ children, overlay = null }) => {
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-start sm:py-6 sm:px-4 font-sans selection:bg-primary-container selection:text-white">
+    <div className="app-viewport w-full overflow-hidden bg-[#f8f9ff] frame:bg-slate-950 text-slate-100 flex flex-col items-center frame:py-6 frame:px-4 font-sans selection:bg-primary-container selection:text-white">
       {/* Main Container */}
-      <div className="w-full max-w-[430px] transition-all duration-300 flex justify-center">
+      <div className="w-full flex-1 min-h-0 frame:flex-none frame:max-w-[430px] flex justify-center">
         {/* Device Frame */}
         {/* id: pop-ups portal here so they cover the phone screen only */}
-        <div id="phone-screen" className="w-full bg-[#f8f9ff] text-[#0b1c30] relative overflow-hidden transition-all duration-300 h-[100dvh] sm:h-[min(920px,calc(100dvh-3rem))] sm:rounded-[48px] sm:shadow-[0_25px_60px_-15px_rgba(0,0,0,0.8),0_0_0_12px_#1e293b,0_0_0_14px_#334155] sm:border-4 sm:border-[#0f172a] pt-safe pb-safe sm:pt-0 sm:pb-0 flex flex-col">
+        <div id="phone-screen" className="w-full h-full frame:h-[min(920px,calc(100dvh-3rem))] bg-[#f8f9ff] text-[#0b1c30] relative overflow-hidden frame:rounded-[48px] frame:shadow-[0_25px_60px_-15px_rgba(0,0,0,0.8),0_0_0_12px_#1e293b,0_0_0_14px_#334155] frame:border-4 frame:border-[#0f172a] pt-safe pb-safe px-safe frame:p-0 flex flex-col">
           {/* Screen Content Container with Smooth Scroll */}
           {/* data-scroll-root: the header watches this to hide on scroll */}
-          <div data-scroll-root className="flex-1 w-full overflow-y-auto overflow-x-hidden flex flex-col relative bg-[#f8f9ff] overscroll-contain">
+          <div data-scroll-root className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden flex flex-col relative bg-[#f8f9ff] overscroll-contain">
             {children}
           </div>
 
           {overlay}
 
           {/* Phone Bottom Home Bar */}
-          <div className="hidden sm:flex w-full h-5 bg-[#f8f9ff] items-center justify-center shrink-0 z-50 pointer-events-none">
+          <div className="hidden frame:flex w-full h-5 bg-[#f8f9ff] items-center justify-center shrink-0 z-50 pointer-events-none">
             <div className="w-32 h-1 bg-slate-900/30 rounded-full"></div>
           </div>
         </div>

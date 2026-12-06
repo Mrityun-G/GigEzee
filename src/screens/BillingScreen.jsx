@@ -17,7 +17,7 @@ export const BillingScreen = () => {
   ).length;
 
   return (
-    <div className="flex-1 flex flex-col relative w-full bg-[#f8f9ff] min-h-screen">
+    <div className="flex-1 flex flex-col relative w-full bg-[#f8f9ff]">
       <SubHeader title="Billing History" />
 
       <main className="flex-1 flex flex-col w-full pb-10 px-4 space-y-3 pt-3">

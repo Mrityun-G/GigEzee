@@ -1092,7 +1092,7 @@ export const PartnerDashboard = () => {
   return (
     <div
       ref={rootRef}
-      className="flex-1 flex flex-col relative w-full bg-[#f8f9ff] min-h-screen"
+      className="flex-1 flex flex-col relative w-full bg-[#f8f9ff]"
     >
 
       {/* ========================================= */}
@@ -1479,9 +1479,9 @@ export const PartnerDashboard = () => {
               <button
                 key={stat.label}
                 onClick={stat.onClick || (() => switchPartnerTab(stat.tab))}
-                className={`rounded-2xl p-3.5 shadow-sm border flex items-center gap-3 text-left active:scale-[0.98] transition-all ${stat.card}`}
+                className={`rounded-2xl p-3 gap-2.5 min-[380px]:p-3.5 min-[380px]:gap-3 shadow-sm border flex items-center text-left active:scale-[0.98] transition-all ${stat.card}`}
               >
-                <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-sm ${stat.iconTone}`}>
+                <div className={`w-9 h-9 min-[380px]:w-10 min-[380px]:h-10 rounded-xl flex items-center justify-center shrink-0 shadow-sm ${stat.iconTone}`}>
                   <span
                     className="material-symbols-outlined text-[20px]"
                     style={{
@@ -1494,11 +1494,13 @@ export const PartnerDashboard = () => {
                 </div>
 
                 <div className="min-w-0">
-                  <p className={`text-lg font-extrabold leading-none ${stat.valueTone}`}>
+                  <p className={`text-base min-[380px]:text-lg font-extrabold leading-none tabular-nums [overflow-wrap:anywhere] ${stat.valueTone}`}>
                     {stat.value}
                   </p>
 
-                  <p className="text-[10px] font-medium text-slate-600 mt-1 truncate">
+                  {/* Wraps rather than cuts off: on a small phone "tap to
+                      change" was lost behind an ellipsis */}
+                  <p className="text-[10px] font-medium text-slate-600 mt-1 leading-tight">
                     {stat.label}
                   </p>
                 </div>
@@ -1617,7 +1619,7 @@ export const PartnerDashboard = () => {
                 Live GPS Sharing
               </p>
 
-              <p className="text-[11px] text-slate-500 truncate">
+              <p className="text-[11px] text-slate-500 leading-snug">
 
                 {!isFirebaseConfigured
                   ? 'Add Firebase keys to .env.local to enable'
@@ -3443,7 +3445,7 @@ export const PartnerDashboard = () => {
                   </p>
                 </>
               ) : (
-                <div className="grid grid-cols-3 gap-2 max-h-[42vh] overflow-y-auto p-0.5">
+                <div className="grid grid-cols-3 gap-2 max-h-[42vh] supports-[height:1dvh]:max-h-[42dvh] overflow-y-auto p-0.5">
                   {availableServices.map(service => (
                     <ServiceCard
                       key={service.id}
@@ -3584,7 +3586,7 @@ export const PartnerDashboard = () => {
       {calendarOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
 
-          <div className="w-full max-w-sm max-h-[90vh] overflow-y-auto bg-white rounded-3xl p-5 shadow-2xl border border-slate-100 animate-in zoom-in-95 duration-150">
+          <div className="w-full max-w-sm max-h-[90vh] supports-[height:1dvh]:max-h-[90dvh] overflow-y-auto bg-white rounded-3xl p-5 shadow-2xl border border-slate-100 animate-in zoom-in-95 duration-150">
 
             <div className="flex items-center justify-between mb-3">
 

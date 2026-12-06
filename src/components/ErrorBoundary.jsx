@@ -51,8 +51,10 @@ export class ErrorBoundary extends React.Component {
     }
 
     return (
-      <div className="min-h-screen w-full flex items-center justify-center bg-[#f8f9ff] px-6 py-10">
-        <div className="w-full max-w-sm text-center">
+      // Outside the app's frame, and the page itself doesn't scroll
+      // (index.css), so this scrolls by itself on a short screen
+      <div className="app-viewport w-full overflow-y-auto flex bg-[#f8f9ff] px-6 py-10">
+        <div className="m-auto w-full max-w-sm text-center">
           <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#ffdbcc]">
             <span
               className="material-symbols-outlined text-[32px] text-[#a14000]"

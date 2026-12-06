@@ -201,7 +201,7 @@ export const PaymentScreen = () => {
 
   if (isServicePayment) {
     return (
-      <div className="flex min-h-screen flex-1 flex-col bg-[#f8f9ff]">
+      <div className="flex flex-1 flex-col bg-[#f8f9ff]">
 
         <header className="flex h-16 items-center gap-2 border-b border-slate-100 bg-white px-4">
 
@@ -309,7 +309,7 @@ export const PaymentScreen = () => {
      ========================= */
 
   return (
-    <div className="flex min-h-screen flex-1 flex-col bg-[#f8f9ff]">
+    <div className="flex flex-1 flex-col bg-[#f8f9ff]">
 
       <header className="flex h-16 items-center gap-2 border-b border-slate-100 bg-white px-4">
 

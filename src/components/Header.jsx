@@ -220,7 +220,7 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
             : 'translate-y-0 shadow-[0_1px_8px_rgba(0,0,0,0.04)]'
         }`}
       >
-        <div className="h-16 px-4 flex items-center justify-between gap-2">
+        <div className="h-16 px-3 min-[360px]:px-4 flex items-center justify-between gap-2">
 
           {/* Logo & Location Cluster */}
           <div className="flex items-center gap-2 min-w-0">
@@ -231,7 +231,7 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
               <img
                 src="/logo.svg"
                 alt="GigEzee Community Logo"
-                className="h-8 w-auto object-contain shrink-0"
+                className="h-7 min-[360px]:h-8 w-auto object-contain shrink-0"
               />
             </button>
 
@@ -253,7 +253,7 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
                 onClick={() => setShowLocationMenu(!showLocationMenu)}
                 className="flex items-center gap-0.5 text-left text-primary min-h-[20px] group"
               >
-                <span className="text-[11px] font-bold truncate max-w-[130px] sm:max-w-none text-[#a14000]">
+                <span className="text-[11px] font-bold truncate max-w-[130px] min-[400px]:max-w-[180px] tab:max-w-none text-[#a14000]">
                   {location || 'Detecting location...'}
                 </span>
 

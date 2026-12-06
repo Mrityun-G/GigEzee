@@ -246,7 +246,7 @@ export const PartnerWorkingHours = () => {
             role="dialog"
             aria-modal="true"
             aria-labelledby="working-hours-title"
-            className="w-full max-w-sm max-h-[90vh] flex flex-col bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl"
+            className="w-full max-w-sm max-h-[90vh] supports-[height:1dvh]:max-h-[90dvh] flex flex-col bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl"
           >
             <div className="shrink-0 flex items-center justify-between px-5 pt-5 pb-3 border-b border-slate-100">
               <div>

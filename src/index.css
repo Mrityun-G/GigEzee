@@ -8,13 +8,36 @@
     padding: 0;
     font-family: 'Plus Jakarta Sans', sans-serif;
   }
-  
+
+  /* The page never scrolls or bounces: each screen scrolls inside the app
+     (MobileFrame), so nothing can slide under the address bar. Phones
+     don't enlarge text by themselves when turned sideways. */
+  html, body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   .pb-safe {
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
   .pt-safe {
     padding-top: env(safe-area-inset-top, 0px);
   }
+  /* A phone on its side has the notch on the left or right */
+  .px-safe {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+}
+
+/* Exactly the visible screen: 100dvh follows the address bar as it shows
+   and hides. Browsers too old for dvh get 100vh. */
+.app-viewport {
+  height: 100vh;
+  height: 100dvh;
 }
 
 /* Hide scrollbar for Chrome, Safari and Opera */

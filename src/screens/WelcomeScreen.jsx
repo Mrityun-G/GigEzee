@@ -89,13 +89,13 @@ const ServiceCard = ({ kind, t, compact, navigateTo }) => {
           </span>
         </div>
 
-        <h2 className="mt-4 text-[22px] leading-tight font-extrabold tracking-tight" style={{ color: NAVY }}>
+        <h2 className="mt-4 text-[22px] tab:text-[26px] leading-tight font-extrabold tracking-tight" style={{ color: NAVY }}>
           {copy.titleLead}{' '}
           <span className={`bg-gradient-to-r ${card.accent} bg-clip-text text-transparent`}>
             {copy.titleAccent}
           </span>
         </h2>
-        <p className="mt-2 text-[13px] text-[#4e5c92] leading-relaxed">
+        <p className="mt-2 text-[13px] tab:text-[15px] text-[#4e5c92] leading-relaxed">
           {copy.desc}
         </p>
       </div>
@@ -118,7 +118,7 @@ const ServiceCard = ({ kind, t, compact, navigateTo }) => {
                 />
               </span>
               <span
-                className={`mt-1.5 w-full leading-tight font-bold [overflow-wrap:anywhere] ${compact ? 'text-[9px]' : 'text-[10.5px]'}`}
+                className={`mt-1.5 w-full leading-tight font-bold [overflow-wrap:anywhere] ${compact ? 'text-[9px] tab:text-[11px]' : 'text-[10.5px] tab:text-xs'}`}
                 style={{ color: NAVY }}
               >
                 {label}
@@ -255,12 +255,12 @@ export const WelcomeScreen = () => {
   const isLatin = !strings[language] || language === 'en';
 
   return (
-    <main className="flex-1 flex flex-col relative w-full min-h-screen overflow-hidden bg-[#f6f7fb]">
+    <main className="flex-[1_0_auto] flex flex-col relative w-full overflow-hidden bg-[#f6f7fb]">
       {/* Hero: the brand on the left, the person this app is for on the right.
           Customers get a light, warm hero; partners a navy one. The photo's
           lower edge tucks behind the Mutual Aid card that overlaps the hero. */}
       <section
-        className="relative shrink-0 px-5 pt-7 pb-24 text-left overflow-hidden"
+        className="relative shrink-0 px-5 pt-7 pb-24 tab:pt-14 tab:pb-32 text-left overflow-hidden"
         style={{
           background: isPartnerApp
             ? `linear-gradient(160deg, #13286b 0%, ${NAVY} 55%, #071233 100%)`
@@ -276,7 +276,7 @@ export const WelcomeScreen = () => {
         </div>
 
         <img
-          className="absolute bottom-0 -right-6 h-[270px] w-auto pointer-events-none select-none drop-shadow-xl"
+          className="absolute bottom-0 -right-6 tab:right-[calc(50%-340px)] h-[270px] tab:h-[400px] w-auto pointer-events-none select-none drop-shadow-xl"
           src={isPartnerApp ? '/welcome-partner.png' : '/welcome-member.png'}
           alt=""
           width={isPartnerApp ? 455 : 445}
@@ -298,7 +298,7 @@ export const WelcomeScreen = () => {
 
         {/* Tamil and Kannada words run much longer than English ones and
             cannot break, so those get a smaller title and a wider column. */}
-        <div className={`relative flex flex-col items-start ${isLatin ? 'w-[52%]' : 'w-[60%]'}`}>
+        <div className={`relative flex flex-col items-start ${isLatin ? 'w-[52%] tab:pr-[300px]' : 'w-[60%] tab:pr-[260px]'} tab:w-full tab:max-w-[640px] tab:mx-auto`}>
           {/* Logo Pill */}
           <div
             className={`inline-flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider mb-4 whitespace-nowrap ${
@@ -314,7 +314,7 @@ export const WelcomeScreen = () => {
           </div>
 
           <h1
-            className={`${isLatin ? 'text-[30px]' : 'text-[21px]'} leading-[1.15] font-extrabold tracking-tight`}
+            className={`${isLatin ? 'text-[30px] tab:text-[44px]' : 'text-[21px] tab:text-[28px]'} leading-[1.15] font-extrabold tracking-tight`}
             style={{ color: isPartnerApp ? '#ffffff' : NAVY }}
           >
             <BrandTitle
@@ -326,7 +326,7 @@ export const WelcomeScreen = () => {
           <span className="w-12 h-1 rounded-full mt-3 bg-gradient-to-r from-[#ffd65a] to-[#f5b301]" />
 
           <p
-            className="text-[13px] font-medium mt-3 leading-relaxed"
+            className="text-[13px] tab:text-[15px] font-medium mt-3 leading-relaxed"
             style={{ color: isPartnerApp ? '#c9d3f5' : '#4e5c92' }}
           >
             {isPartnerApp ? t.partnerSubtitle : t.subtitle}
@@ -334,10 +334,10 @@ export const WelcomeScreen = () => {
         </div>
       </section>
 
-      <div className="relative z-10 flex flex-col w-full px-4 -mt-16 pb-10">
+      <div className="relative z-10 flex flex-col w-full px-4 -mt-16 tab:-mt-20 pb-10 tab:max-w-[672px] tab:mx-auto">
         {/* Social Proof Card */}
         <div className="w-full rounded-2xl overflow-hidden bg-white border border-[#f5b301]/40 shadow-lg shadow-[#0b1a45]/10 flex items-stretch text-left">
-          <div className="relative w-[44%] shrink-0 min-h-[124px]">
+          <div className="relative w-[44%] shrink-0 min-h-[124px] tab:min-h-[150px]">
             <img
               className="absolute inset-0 w-full h-full object-cover object-left"
               alt="A GigEzee helper chatting with a neighbour"
@@ -350,8 +350,8 @@ export const WelcomeScreen = () => {
             <div className="absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-white to-transparent" />
           </div>
 
-          <div className="flex-1 min-w-0 py-3 pr-3 pl-2.5">
-            <div className="inline-flex items-center gap-1 text-[11px] font-bold" style={{ color: GOLD_TEXT }}>
+          <div className="flex-1 min-w-0 py-3 pr-3 pl-2.5 tab:py-5 tab:pr-5 tab:pl-4 tab:self-center">
+            <div className="inline-flex items-center gap-1 text-[11px] tab:text-[13px] font-bold" style={{ color: GOLD_TEXT }}>
               <span
                 className="material-symbols-outlined text-[15px]"
                 style={{ color: GOLD, fontVariationSettings: "'FILL' 1" }}
@@ -360,10 +360,10 @@ export const WelcomeScreen = () => {
               </span>
               <span>{t.aidTag}</span>
             </div>
-            <p className="text-[13px] leading-snug font-extrabold mt-1" style={{ color: NAVY }}>
+            <p className="text-[13px] tab:text-[17px] leading-snug font-extrabold mt-1" style={{ color: NAVY }}>
               {t.aidTitle}
             </p>
-            <p className="text-[11px] leading-snug text-[#4e5c92] mt-1">
+            <p className="text-[11px] tab:text-[13px] leading-snug text-[#4e5c92] mt-1">
               {t.aidBody}
             </p>
           </div>

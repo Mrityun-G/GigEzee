@@ -376,7 +376,7 @@ export const AdminEscalationsScreen = () => {
 
   if (error) {
     return (
-      <div className="flex-1 flex flex-col w-full bg-[#f8f9ff] min-h-screen">
+      <div className="flex-1 flex flex-col w-full bg-[#f8f9ff]">
         <SubHeader title="Partner Escalations" />
         <p className="p-4 text-xs text-red-500">{error}</p>
       </div>
@@ -387,7 +387,7 @@ export const AdminEscalationsScreen = () => {
   const waiting = data?.complaints.filter((c) => c.status !== 'NEEDS_REVIEW') || [];
 
   return (
-    <div className="flex-1 flex flex-col relative w-full bg-[#f8f9ff] min-h-screen">
+    <div className="flex-1 flex flex-col relative w-full bg-[#f8f9ff]">
       <SubHeader title="Partner Escalations" />
 
       <main className="flex-1 flex flex-col w-full pb-10 px-4 space-y-2 pt-3">
