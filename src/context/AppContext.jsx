@@ -2182,8 +2182,11 @@ const requestsRef = ref(db, requestPath);
     useState([]);
 
 
-  // Firebase chat listener
+  // Firebase chat listener. The messages shown are always the current
+  // booking's: switching or ending a booking clears the last one's.
   useEffect(() => {
+    setMessages([]);
+
     if (
       !isFirebaseConfigured ||
       !db ||
@@ -5075,70 +5078,34 @@ const declineIncomingJob = async () => {
     };
 
 
+    // A chat belongs to a booking: both phones read and write
+    // chats/<order>/messages. Without a booking there is nobody on the
+    // other end, so nothing is sent (and nothing is faked).
     if (
-      isFirebaseConfigured &&
-      db &&
-      activeOrder.orderId
+      !isFirebaseConfigured ||
+      !db ||
+      !activeOrder.orderId
     ) {
-
-      push(
-        ref(
-          db,
-          `chats/${toDbKey(activeOrder.orderId)}/messages`
-        ),
-        newMsg
+      showToast(
+        role === 'partner'
+          ? 'Chat opens once you accept a job.'
+          : 'Chat opens once you book a partner.'
       );
-
-    } else {
-
-      setMessages(
-        (prev) => [
-          ...prev,
-          {
-            id: Date.now(),
-            ...newMsg
-          }
-        ]
-      );
-
-
-      // Offline demo fallback only
-      setTimeout(() => {
-
-        const replyRole =
-          senderRole === 'member'
-            ? 'partner'
-            : 'member';
-
-
-        setMessages(
-          (prev) => [
-            ...prev,
-
-            {
-              id:
-                Date.now() + 1,
-
-              sender:
-                replyRole,
-
-              text:
-                'Got it! I am right outside your apartment gate.',
-
-              time:
-                new Date().toLocaleTimeString(
-                  [],
-                  {
-                    hour: '2-digit',
-                    minute: '2-digit'
-                  }
-                )
-            }
-          ]
-        );
-
-      }, 1800);
+      return false;
     }
+
+    push(
+      ref(
+        db,
+        `chats/${toDbKey(activeOrder.orderId)}/messages`
+      ),
+      newMsg
+    ).catch((error) => {
+      console.warn('Chat message not sent:', error?.message);
+      showToast("Couldn't send your message. Check your connection and try again.");
+    });
+
+    return true;
   };
 
   // A video clip in the chat: uploaded to Firebase Storage, then sent as
@@ -5161,31 +5128,25 @@ const declineIncomingJob = async () => {
       })
     };
 
-    if (isFirebaseConfigured && db && activeOrder.orderId) {
-      const orderKey = toDbKey(activeOrder.orderId);
-      const { url, contentType } = await uploadChatVideo(file, orderKey, onProgress);
-
-      await push(ref(db, `chats/${orderKey}/messages`), {
-        ...message,
-        videoUrl: url,
-        videoType: contentType,
-        size: file.size,
-        ts: Date.now()
-      });
-
-      return;
+    // Like text, a clip goes only to the other person on the booking
+    if (!isFirebaseConfigured || !db || !activeOrder.orderId) {
+      throw new Error(
+        role === 'partner'
+          ? 'Chat opens once you accept a job.'
+          : 'Chat opens once you book a partner.'
+      );
     }
 
-    // No booking yet (or no Firebase): the clip stays on this phone
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: Date.now(),
-        ...message,
-        videoUrl: URL.createObjectURL(file),
-        ts: Date.now()
-      }
-    ]);
+    const orderKey = toDbKey(activeOrder.orderId);
+    const { url, contentType } = await uploadChatVideo(file, orderKey, onProgress);
+
+    await push(ref(db, `chats/${orderKey}/messages`), {
+      ...message,
+      videoUrl: url,
+      videoType: contentType,
+      size: file.size,
+      ts: Date.now()
+    });
   };
 
 
