@@ -47,7 +47,7 @@ export default function PartnerPayouts({ section }) {
   const [viewing, setViewing] = useState(null);
   const [filters, setFilter] = usePagedFilters({ status: route.query.status || 'OPEN', q: '' });
   const q = useDebounced(filters.q);
-  const resource = useResource('/admin/withdrawals', { status: filters.status, q, page: filters.page, page_size: 25 });
+  const resource = useResource('/admin/withdrawals', { status: filters.status, q, page: filters.page, page_size: 25 }, { followChanges: false });
 
   const act = async (path, body, success) => {
     try {

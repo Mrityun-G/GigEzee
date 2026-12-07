@@ -69,7 +69,7 @@ const AdminUpload = ({ bookingId, onDone }) => {
 };
 
 const Case = ({ bookingId, onBack }) => {
-  const resource = useResource(`/admin/evidence/bookings/${bookingId}`);
+  const resource = useResource(`/admin/evidence/bookings/${bookingId}`, undefined, { followChanges: false });
   const inspect = useInspect();
   const navigate = useNavigate();
   const ask = useDialog();
