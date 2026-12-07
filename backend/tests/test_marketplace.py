@@ -828,6 +828,27 @@ check("operations restores them", r.status_code == 200 and r.json()["account_sta
 r = client.post(f"/admin/users/{OWNER}/suspend", json={"reason": "testing"}, headers=hdr("ops-uid"))
 check("staff accounts can't be suspended", r.status_code == 409, r.text)
 
+
+def latest_notice(user_id):
+    with TestSession() as s:
+        n = s.query(Notification).filter_by(user_id=user_id).order_by(Notification.created_at.desc()).first()
+        return n and (n.target, n.title, n.description, n.screen, n.tab)
+
+
+check("a customer's suspension notices go to the customer app",
+      latest_notice(CUST2)[:2] == ("member", "Your account is restored"), latest_notice(CUST2))
+r = client.post(f"/admin/users/{P_USER}/suspend", json={"reason": "Fake documents."}, headers=hdr("ops-uid"))
+check("a suspended partner is told in the partner app, where they'll see it",
+      r.status_code == 200 and latest_notice(P_USER) == (
+          "partner", "Your account is suspended",
+          "Reason: Fake documents. You can't take jobs or make changes until GigEzee restores it. "
+          "Contact GigEzee support if you think this is a mistake.", "partner", "home"),
+      latest_notice(P_USER))
+r = client.post(f"/admin/users/{P_USER}/restore", json={"reason": "Documents re-checked"}, headers=hdr("ops-uid"))
+check("...and so is the restore",
+      r.status_code == 200 and latest_notice(P_USER)[:2] == ("partner", "Your account is restored"),
+      latest_notice(P_USER))
+
 # Overrides need the permission and a reason; they're recorded as overrides
 sync(ORDER2, "ACCEPTED", 2, "partner-uid", customer=CUST2, total=300.0)
 r = client.post(f"/admin/bookings/{ORDER2}/verification/ARRIVAL/override", json={"reason": "short"}, headers=hdr("ops-uid"))

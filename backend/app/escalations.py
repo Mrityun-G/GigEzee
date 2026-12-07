@@ -75,22 +75,57 @@ def can_take_bookings(partner: Partner) -> bool:
     return True
 
 
-def refresh_suspension(db: Session, partner: Partner, new_strike: bool):
+def _india_time(value: datetime) -> str:
+    """A stored UTC time as partners read it, e.g. "14 Dec, 4:30 PM"."""
+    local = value + timedelta(hours=5, minutes=30)
+    hour = local.strftime("%I").lstrip("0")
+    return f"{local.day} {local:%b}, {hour}:{local:%M %p}"
+
+
+def _tell_partner(db: Session, partner: Partner, title: str, text: str, email: tuple) -> None:
+    # Imported here: messaging reads settings, which import the database
+    from app import messaging
+    from app.models.user import User
+
+    messaging.notify(
+        db, db.get(User, partner.user_id), "partner", title, text,
+        screen="partner", tab="home", email=email,
+    )
+
+
+def refresh_suspension(db: Session, partner: Partner, new_strike: bool, reason: Optional[str] = None):
     """
     Suspend the partner when a new strike takes them to the limit, and
-    lift the suspension if an overturn takes them back under it.
+    lift the suspension if an overturn takes them back under it. Either
+    way the partner is told.
     """
     strikes = _active_since(db, partner.id, STRIKE_WINDOW_DAYS, STRIKE).count()
 
     if strikes < STRIKES_TO_SUSPEND:
         if is_suspended(partner):
             partner.suspended_until = None
+            _tell_partner(
+                db, partner, "Your suspension is lifted",
+                "A strike was overturned, so you can get new jobs again. Go online when you're ready.",
+                ("partner_suspension_lifted", {}),
+            )
     elif new_strike and not is_suspended(partner):
         partner.suspended_until = (
             datetime.utcnow() + timedelta(days=SUSPENSION_DAYS)
         )
         # Stop new requests reaching them straight away
         partner.is_online = False
+
+        until = _india_time(partner.suspended_until)
+        latest = (reason or "").strip().rstrip(".") or "a strike from GigEzee"
+        _tell_partner(
+            db, partner, f"You're suspended until {until}",
+            f"You have {strikes} strikes in the last {STRIKE_WINDOW_DAYS:g} days, so you won't "
+            f"get new jobs until then. Latest: {latest}.",
+            ("partner_suspended", {
+                "until": until, "strikes": strikes, "days": f"{STRIKE_WINDOW_DAYS:g}", "reason": latest,
+            }),
+        )
 
 
 def penalize(
@@ -126,7 +161,7 @@ def penalize(
     except IntegrityError:
         return None
 
-    refresh_suspension(db, partner, new_strike=severity == STRIKE)
+    refresh_suspension(db, partner, new_strike=severity == STRIKE, reason=reason)
 
     return escalation
 
