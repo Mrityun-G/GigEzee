@@ -127,3 +127,28 @@ Permissions · 18. Audit Logs · 19. Platform Settings
 Finance Overview, Trust & Safety, Emergencies, Support Center, Locations,
 AI Management, Marketing & Rewards, Data Integrity, Database Explorer and
 System Monitoring.
+
+## 8. Adding a partner
+
+Partners normally sign up in the partner app. For someone signed up in
+person, **Partners → Add partner** (Super Admin, Admin and Operations
+Admin) does it for them:
+
+1. Enter their name, mobile number, their own email, years of
+   experience and how far they travel. Tick the services they offer,
+   with their own price if it differs from the catalog. Police-only
+   services (Child Care) can't be ticked: they are added once the police
+   certificate is approved.
+2. Optionally attach Aadhaar, PAN, Voter ID and the police certificate.
+   They go to **Partner Verification** like any upload, for approval
+   there; all three ID documents are needed for the verified tick.
+3. The server makes their Firebase email-and-password login, and the
+   portal sends them a "choose your password" email. They then log in to
+   the partner app with that email. If the email doesn't arrive, they use
+   "Forgot password" on the partner login.
+
+This needs `FIREBASE_SERVICE_ACCOUNT` on the backend; without it the form
+says so and nothing is saved. Adding a partner, and every document staff
+upload for one, is in the **Audit Logs** (`partner.create`,
+`document.upload`). An email that already has an account, or belongs to
+a staff member, is refused.

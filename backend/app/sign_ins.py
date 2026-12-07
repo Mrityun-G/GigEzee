@@ -13,6 +13,8 @@ Firebase service account set (FIREBASE_SERVICE_ACCOUNT, see
 app/firebase_rtdb.py), Firebase's own record fills that gap.
 """
 
+import logging
+import secrets
 from datetime import datetime
 from typing import Iterable, Optional
 
@@ -21,6 +23,8 @@ from sqlalchemy.orm import Session
 from app.auth import sign_in_provider
 from app.models.staff import UserSignIn
 from app.models.user import User
+
+logger = logging.getLogger(__name__)
 
 
 PROVIDER_LABELS = {
@@ -203,6 +207,67 @@ def firebase_accounts(uids: Iterable[str]) -> dict:
         "reason": "",
         "accounts": {record.uid: _safe_record(record) for record in result.users},
     }
+
+
+class LoginNotCreated(Exception):
+    """Firebase didn't make the login. The message is safe to show staff."""
+
+    def __init__(self, message: str, status_code: int = 503):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def create_password_login(email: str, name: str) -> str:
+    """
+    A new email-and-password Firebase login for someone staff are adding
+    (a partner), and its uid. The password is random and never shown or
+    stored: the person picks their own from the password-reset email the
+    admin portal sends next, which also proves they own the address.
+    """
+    try:
+        from firebase_admin import auth as firebase_auth
+        from app.firebase_rtdb import FirebaseUnavailable, _firebase_app
+
+        app = _firebase_app()
+    except FirebaseUnavailable as error:
+        raise LoginNotCreated(
+            "Adding a partner needs FIREBASE_SERVICE_ACCOUNT on the server, "
+            f"so it can make their login ({error})."
+        )
+    except Exception as error:  # the SDK itself failed to load
+        raise LoginNotCreated(f"Firebase isn't available: {error}")
+
+    try:
+        record = firebase_auth.create_user(
+            email=email,
+            display_name=name,
+            password=secrets.token_urlsafe(32),
+            email_verified=False,
+            app=app,
+        )
+    except firebase_auth.EmailAlreadyExistsError:
+        raise LoginNotCreated(
+            "This email already has a GigEzee login. Ask them to log in to "
+            "the partner app with it, or use a different email.",
+            status_code=409,
+        )
+    except Exception as error:
+        raise LoginNotCreated(f"Firebase didn't make the login: {error}")
+
+    return record.uid
+
+
+def delete_login(uid: str) -> bool:
+    """Undo create_password_login when the rest failed. Best effort."""
+    try:
+        from firebase_admin import auth as firebase_auth
+        from app.firebase_rtdb import _firebase_app
+
+        firebase_auth.delete_user(uid, app=_firebase_app())
+        return True
+    except Exception as error:
+        logger.warning("Couldn't remove the unused Firebase login %s: %s", uid, error)
+        return False
 
 
 def main_provider(providers: list) -> Optional[str]:
