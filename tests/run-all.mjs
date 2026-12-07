@@ -24,17 +24,18 @@ const steps = [
     '--outDir', `"${join(tmpdir(), 'gigezee-test-build')}"`
   ], root],
   ['2. Booking screen tests', process.execPath, ['tests/bookFor.test.mjs'], root],
-  ['3. Server tests', python, ['-W', 'ignore', 'tests/test_booking_for.py'], join(root, 'backend')],
-  ['4. AI diagnosis tests', python, ['-W', 'ignore', 'tests/test_diagnosis.py'], join(root, 'backend')],
-  ['5. Job photo tests', python, ['-W', 'ignore', 'tests/test_photo.py'], join(root, 'backend')],
-  ['6. Nearby partner tests', python, ['-W', 'ignore', 'tests/test_nearby_partners.py'], join(root, 'backend')],
-  ['7. Open booking tests', python, ['-W', 'ignore', 'tests/test_open_booking.py'], join(root, 'backend')],
-  ['8. GST and ID check tests', python, ['-W', 'ignore', 'tests/test_gst_and_id_check.py'], join(root, 'backend')],
-  ['9. Working hours tests', python, ['-W', 'ignore', 'tests/test_working_hours.py'], join(root, 'backend')],
-  ['10. Admin dashboard tests', python, ['-W', 'ignore', 'tests/test_admin_dashboard.py'], join(root, 'backend')],
-  ['11. Marketplace workflow tests', python, ['-W', 'ignore', 'tests/test_marketplace.py'], join(root, 'backend')],
-  ['12. Security regression tests', python, ['-W', 'ignore', 'tests/test_security_regressions.py'], join(root, 'backend')],
-  ['13. Security hardening tests', python, ['-W', 'ignore', 'tests/test_hardening.py'], join(root, 'backend')]
+  ['3. App reload tests', process.execPath, ['tests/chunkReload.test.mjs'], root],
+  ['4. Server tests', python, ['-W', 'ignore', 'tests/test_booking_for.py'], join(root, 'backend')],
+  ['5. AI diagnosis tests', python, ['-W', 'ignore', 'tests/test_diagnosis.py'], join(root, 'backend')],
+  ['6. Job photo tests', python, ['-W', 'ignore', 'tests/test_photo.py'], join(root, 'backend')],
+  ['7. Nearby partner tests', python, ['-W', 'ignore', 'tests/test_nearby_partners.py'], join(root, 'backend')],
+  ['8. Open booking tests', python, ['-W', 'ignore', 'tests/test_open_booking.py'], join(root, 'backend')],
+  ['9. GST and ID check tests', python, ['-W', 'ignore', 'tests/test_gst_and_id_check.py'], join(root, 'backend')],
+  ['10. Working hours tests', python, ['-W', 'ignore', 'tests/test_working_hours.py'], join(root, 'backend')],
+  ['11. Admin dashboard tests', python, ['-W', 'ignore', 'tests/test_admin_dashboard.py'], join(root, 'backend')],
+  ['12. Marketplace workflow tests', python, ['-W', 'ignore', 'tests/test_marketplace.py'], join(root, 'backend')],
+  ['13. Security regression tests', python, ['-W', 'ignore', 'tests/test_security_regressions.py'], join(root, 'backend')],
+  ['14. Security hardening tests', python, ['-W', 'ignore', 'tests/test_hardening.py'], join(root, 'backend')]
 ];
 
 // The server tests build their own throwaway database, but a few settings
