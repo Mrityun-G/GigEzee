@@ -697,12 +697,13 @@ check("open emergencies on the map", len(loc["emergencies"]) == 1, loc["emergenc
 r = client.get("/admin/notifications")
 notes = r.json()
 # Four seeded, plus the "Payout sent" the partner got when finance marked
-# their withdrawal paid above
+# their withdrawal paid, Ravi's "deactivated" and "active again", and Sita's
+# "ID documents are approved" above
 check("notifications with read history",
-      notes["summary"]["total"] == 5 and notes["summary"]["unread"] == 3 and notes["summary"]["read_rate"] == 40.0,
+      notes["summary"]["total"] == 8 and notes["summary"]["unread"] == 6 and notes["summary"]["read_rate"] == 25.0,
       notes["summary"])
 r = client.get("/admin/notifications?unread=true&target=partner")
-check("filter: unread partner notifications", notes and r.json()["total"] == 2, r.json()["total"])
+check("filter: unread partner notifications", notes and r.json()["total"] == 5, r.json()["total"])
 r = client.post("/admin/notifications", json={"audience": "user", "user_id": str(MEENA), "title": "Hello from GigEzee"})
 check("a viewer can't send notifications (403)", r.status_code == 403, r.status_code)
 as_user("support-uid")
@@ -900,6 +901,106 @@ check("...filtered by action", r.json()["total"] == 1 and r.json()["items"][0]["
       r.json()["items"])
 r = client.get(f"/admin/audit?target_id={SITA}")
 check("...or by what it was done to", r.json()["total"] >= 2, r.json()["total"])
+
+# ---------- Partners are told about checks and account changes ----------
+import app.messaging as messaging
+from app.escalations import STRIKES_TO_SUSPEND
+
+emails = []
+real_configured, real_sender = messaging.email_configured, messaging.email_sender
+messaging.email_configured = lambda: True
+messaging.email_sender = lambda to, subject, text: emails.append((to, subject, text))
+
+with TestSession() as s:
+    RAVI_USER, SITA_USER = s.get(Partner, RAVI).user_id, s.get(Partner, SITA).user_id
+
+
+def notices(user_id):
+    with TestSession() as s:
+        return [(n.target, n.title, n.description, n.screen, n.tab) for n in
+                s.query(Notification).filter(Notification.user_id == user_id).order_by(Notification.created_at)]
+
+
+ravi_titles = [n[1] for n in notices(RAVI_USER)]
+check("deactivating a partner (above) told them why, in the partner app",
+      ("partner", "Your partner account is deactivated",
+       "Reason: Testing roles. Customers can't book you until GigEzee reactivates your account; "
+       "jobs you already accepted can still be finished.", "partner", "home") in notices(RAVI_USER),
+      notices(RAVI_USER))
+check("...and reactivating them told them too",
+      "Your partner account is active again" in ravi_titles
+      and ravi_titles.index("Your partner account is deactivated") < ravi_titles.index("Your partner account is active again"),
+      ravi_titles)
+check("approving Sita's ID documents (above) told her",
+      "Your ID documents are approved" in [n[1] for n in notices(SITA_USER)], notices(SITA_USER))
+
+as_user("owner-uid")
+r = client.post(f"/admin/partners/{SITA}/id-verification",
+                json={"status": "REJECTED", "reason": "  The PAN photo is blurred. "})
+check("rejecting the ID documents tells the partner why, in their app",
+      r.status_code == 200 and notices(SITA_USER)[-1] == (
+          "partner", "Your ID documents weren't approved",
+          "Reason: The PAN photo is blurred. Please upload them again here in Profile.", "partner", "profile"),
+      notices(SITA_USER))
+check("...and by email", emails and emails[-1][0] == "sita@example.com"
+      and emails[-1][1] == "Your ID documents need another look" and "The PAN photo is blurred." in emails[-1][2],
+      emails)
+r = client.post(f"/admin/partners/{SITA}/id-verification", json={"status": "VERIFIED"})
+check("approving them does too",
+      r.status_code == 200 and notices(SITA_USER)[-1][1] == "Your ID documents are approved"
+      and emails[-1][1] == "Your ID documents are approved", (notices(SITA_USER)[-1], emails[-1]))
+
+r = client.post(f"/admin/partners/{SITA}/police-verification", json={"status": "REJECTED", "reason": "Expired"})
+check("a rejected police certificate is in their notifications",
+      r.status_code == 200 and notices(SITA_USER)[-1][1:3] == (
+          "Your police certificate wasn't approved", "Reason: Expired. Please upload a new one here in Profile."),
+      notices(SITA_USER)[-1])
+r = client.post(f"/admin/partners/{SITA}/police-verification", json={"status": "VERIFIED"})
+check("...and so is an approved one",
+      r.status_code == 200 and notices(SITA_USER)[-1][1] == "Your police certificate is approved"
+      and emails[-1][1] == "Your police certificate is approved", notices(SITA_USER)[-1])
+told = len(notices(SITA_USER))
+r = client.post(f"/admin/partners/{SITA}/id-verification", json={"status": "REJECTED"})
+check("a rejection without a reason is refused, and nobody is told (422)",
+      r.status_code == 422 and len(notices(SITA_USER)) == told, r.text)
+
+strike_ids = []
+for number in range(1, STRIKES_TO_SUSPEND + 1):
+    r = client.post("/admin/escalations", json={"partner_id": str(SITA), "severity": "STRIKE",
+                                                "reason": f"No-show at a booked job ({number})."})
+    strike_ids.append(r.json().get("id"))
+suspended = [n for n in notices(SITA_USER) if n[1].startswith("You're suspended until ")]
+check(f"{STRIKES_TO_SUSPEND} strikes suspend the partner, and they're told until when and why",
+      r.status_code == 200 and len(suspended) == 1 and suspended[0][4] == "home"
+      and "strikes in the last 30 days, so you won't get new jobs until then. Latest: No-show at a booked job (" in suspended[0][2],
+      suspended or notices(SITA_USER)[-3:])
+check("...by email too", emails[-1][1] == "You're suspended from new jobs"
+      and "Latest: No-show at a booked job (" in emails[-1][2], emails[-1])
+
+r = client.post(f"/admin/escalations/{strike_ids[-1]}/overturn", json={"note": "Customer confirmed the visit"})
+check("overturning a strike lifts the suspension, and they're told",
+      r.status_code == 200 and notices(SITA_USER)[-1][1:3] == (
+          "Your suspension is lifted", "A strike was overturned, so you can get new jobs again. Go online when you're ready.")
+      and emails[-1][1] == "Your suspension is lifted", notices(SITA_USER)[-1])
+
+r = client.post(f"/admin/partners/{SITA}/deactivate", json={"reason": "Repeated no-shows."})
+check("deactivation is emailed as well",
+      r.status_code == 200 and notices(SITA_USER)[-1][1] == "Your partner account is deactivated"
+      and emails[-1][1] == "Your partner account is deactivated" and "Reason: Repeated no-shows." in emails[-1][2],
+      (notices(SITA_USER)[-1], emails[-1]))
+r = client.post(f"/admin/partners/{SITA}/reactivate")
+check("...and so is reactivation", r.status_code == 200 and emails[-1][1] == "Your partner account is active again",
+      emails[-1])
+
+with TestSession() as s:
+    s.query(User).filter(User.id == SITA_USER).update({User.notifications_enabled: False})
+    s.commit()
+told, sent = len(notices(SITA_USER)), len(emails)
+client.post(f"/admin/partners/{SITA}/deactivate", json={"reason": "Testing the switch"})
+check("a partner who switched notifications off isn't sent any",
+      len(notices(SITA_USER)) == told and len(emails) == sent, (notices(SITA_USER)[-1], emails[-1]))
+
+messaging.email_configured, messaging.email_sender = real_configured, real_sender
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

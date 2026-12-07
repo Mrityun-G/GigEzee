@@ -509,9 +509,18 @@ def suspend_user(
     user.suspension_reason = data.reason.strip()
     user.suspended_by = staff_email(admin)
 
-    messaging.notify(db, user, "member", "Your account is suspended",
-                     f"Reason: {user.suspension_reason}. Contact GigEzee support if you think this is a mistake.",
-                     screen="profile")
+    reason = user.suspension_reason.rstrip(".")
+
+    # A partner reads it in the partner app, where "member" notices never show
+    if user.role == "PARTNER":
+        messaging.notify(db, user, "partner", "Your account is suspended",
+                         f"Reason: {reason}. You can't take jobs or make changes until GigEzee "
+                         "restores it. Contact GigEzee support if you think this is a mistake.",
+                         screen="partner", tab="home")
+    else:
+        messaging.notify(db, user, "member", "Your account is suspended",
+                         f"Reason: {reason}. Contact GigEzee support if you think this is a mistake.",
+                         screen="profile")
     audit.record(db, admin, "user.suspend", "user", user.id,
                  f"Suspended {user.name}: {user.suspension_reason}", {"reason": user.suspension_reason})
     db.commit()
@@ -540,8 +549,12 @@ def restore_user(
     user.suspension_reason = None
     user.suspended_by = None
 
-    messaging.notify(db, user, "member", "Your account is restored",
-                     "You can book and use GigEzee as usual again.", screen="home")
+    if user.role == "PARTNER":
+        messaging.notify(db, user, "partner", "Your account is restored",
+                         "You can take jobs and use GigEzee as usual again.", screen="partner", tab="home")
+    else:
+        messaging.notify(db, user, "member", "Your account is restored",
+                         "You can book and use GigEzee as usual again.", screen="home")
     audit.record(db, admin, "user.restore", "user", user.id,
                  f"Restored {user.name}: {data.reason.strip()}",
                  {"reason": data.reason.strip(), "was_suspended_for": previous_reason})
