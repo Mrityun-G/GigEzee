@@ -1,14 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from './api';
 
+const changes = new EventTarget();
+
+/**
+ * Says a staff action changed something, so every list and panel on screen
+ * reloads: approving a partner in the side panel must also update the list
+ * underneath it.
+ */
+export const announceChange = () => changes.dispatchEvent(new Event('change'));
+
 /**
  * Loads a backend resource and keeps it fresh.
  *
- * While it reloads (new filters, a poll, reload()) the previous data stays
- * on screen - the page dims rather than flashing empty - and `refreshing`
- * says so. Pass `poll` (ms) to refresh on a timer while the tab is visible.
+ * While it reloads (new filters, a poll, reload(), a staff action anywhere
+ * on the page) the previous data stays on screen - the page dims rather than
+ * flashing empty - and `refreshing` says so. Pass `poll` (ms) to refresh on
+ * a timer while the tab is visible. Loads the server records in the audit
+ * trail (a chat, evidence, bank numbers) pass `followChanges: false`, so
+ * an action elsewhere doesn't log another view.
  */
-export function useResource(path, params, { enabled = true, poll = 0 } = {}) {
+export function useResource(path, params, { enabled = true, poll = 0, followChanges = true } = {}) {
   const [state, setState] = useState({ data: null, error: null, loading: Boolean(path && enabled) });
   const [tick, setTick] = useState(0);
   const key = `${path}?${JSON.stringify(params || {})}`;
@@ -45,7 +57,26 @@ export function useResource(path, params, { enabled = true, poll = 0 } = {}) {
     return () => clearInterval(id);
   }, [poll, enabled]);
 
-  const reload = useCallback(() => setTick((value) => value + 1), []);
+  // An action usually asks twice at once (the panel's own reload, then
+  // announceChange): one fetch answers both, rather than a second one
+  // cancelling the first
+  const queued = useRef(false);
+  const reload = useCallback(() => {
+    if (queued.current) return;
+    queued.current = true;
+
+    queueMicrotask(() => {
+      queued.current = false;
+      setTick((value) => value + 1);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!enabled || !followChanges) return undefined;
+
+    changes.addEventListener('change', reload);
+    return () => changes.removeEventListener('change', reload);
+  }, [enabled, followChanges, reload]);
 
   return {
     data: state.data,
