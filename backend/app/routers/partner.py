@@ -256,11 +256,12 @@ async def upload_police_certificate(
 @router.get("/{identifier}/police-certificate")
 def download_police_certificate(
     identifier: UUID,
-    admin: User = Depends(require_permission("documents")),
+    admin: User = Depends(require_permission("kyc_documents")),
     db: Session = Depends(get_db)
 ):
     # For admins reviewing the certificate before approving it. Nobody
     # else may read it - not even the customers the partner works for.
+    # Restricted to OWNER and OPERATIONS roles via kyc_documents permission.
     partner = get_partner_or_404(db, identifier)
 
     document = db.query(PartnerDocument).filter(
@@ -397,11 +398,12 @@ async def upload_id_document(
 def download_id_document(
     identifier: UUID,
     kind: str,
-    admin: User = Depends(require_permission("documents")),
+    admin: User = Depends(require_permission("kyc_documents")),
     db: Session = Depends(get_db)
 ):
     # For staff checking the document. Nobody else may read it - not
     # even the partner's customers.
+    # Restricted to OWNER and OPERATIONS roles via kyc_documents permission.
     document_type = id_document_type(kind)
     partner = get_partner_or_404(db, identifier)
 

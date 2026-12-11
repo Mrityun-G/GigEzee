@@ -60,6 +60,8 @@ class StaffMfa(Base):
     A staff member's authenticator app (TOTP, RFC 6238). The shared secret is
     encrypted with a key derived from GIGEZEE_SECRET_KEY (app/staff_mfa.py),
     so a copy of the table alone can't produce codes.
+
+    Also stores hashed backup recovery codes for account recovery.
     """
     __tablename__ = "staff_mfa"
 
@@ -81,3 +83,9 @@ class StaffMfa(Base):
     failed_attempts = Column(Integer, nullable=False, default=0)
 
     locked_until = Column(DateTime, nullable=True)
+
+    # Backup recovery codes (hashed with bcrypt)
+    recovery_codes_hash = Column(String, nullable=True)
+
+    # When recovery codes were last generated
+    recovery_codes_generated_at = Column(DateTime, nullable=True)

@@ -572,6 +572,14 @@ def database_tables(
     admin: User = Depends(require_permission("database")),
     db: Session = Depends(get_db),
 ):
+    # Restrict database explorer to OWNER role only
+    from app.authz import staff_role, OWNER
+    if staff_role(admin) != OWNER:
+        raise HTTPException(
+            status_code=403,
+            detail="Database explorer is restricted to Super Admins (OWNER role)."
+        )
+
     names = table_names(db)
     tables = {name: table_object(db, name) for name in names}
 
@@ -584,6 +592,13 @@ def database_tables(
             for name, table in tables.items()
         ])
         counts = {name: rows for name, rows in db.execute(query)}
+
+    audit.record(
+        db, admin, "database.explorer.list_tables", "database", None,
+        "Listed all tables in database explorer",
+        {"table_count": len(names)}
+    )
+    db.commit()
 
     return {
         "items": [
@@ -653,6 +668,40 @@ def plain(value, table_name: str, column_name: str, binary: bool):
     return value
 
 
+# Tables with sensitive data that should be blocked entirely from database explorer
+SENSITIVE_TABLES = {
+    "users",
+    "partners",
+    "partner_documents",
+    "payments",
+    "payment_webhook_events",
+    "refunds",
+    "financial_ledger",
+    "booking_payouts",
+    "partner_withdrawals",
+    "partner_payout_accounts",
+    "diagnoses",
+    "evidence_blobs",
+    "service_evidence",
+    "admin_staff",
+    "admin_audit_log",
+    "user_sign_ins",
+    "booking_details",
+    "booking_extra_charges",
+    "booking_recipients",
+    "partner_escalations",
+    "complaints",
+    "dispute_history",
+    "partner_complaints",
+    "verification_attempts",
+    "booking_service_reports",
+    "booking_status_history",
+    "booking_verifications",
+    "photos",
+    "admin_sessions",
+}
+
+
 @router.get("/db/tables/{name}")
 def database_rows(
     name: str,
@@ -663,6 +712,27 @@ def database_rows(
     admin: User = Depends(require_permission("database")),
     db: Session = Depends(get_db),
 ):
+    # Restrict database explorer to OWNER role only
+    from app.authz import staff_role, OWNER
+    if staff_role(admin) != OWNER:
+        raise HTTPException(
+            status_code=403,
+            detail="Database explorer is restricted to Super Admins (OWNER role)."
+        )
+
+    # Block access to sensitive tables entirely
+    if name in SENSITIVE_TABLES:
+        audit.record(
+            db, admin, "database.view.blocked", "table", name,
+            f"Attempted to access sensitive table {name} in database explorer",
+            {"table": name, "blocked": True}
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=403,
+            detail=f"Table '{name}' contains sensitive data and cannot be browsed via database explorer."
+        )
+
     page, page_size = pages
 
     # The name only ever selects one of the database's own tables
@@ -724,6 +794,7 @@ def database_rows(
     audit.record(
         db, admin, "database.view", "table", name,
         f"Browsed the {name} table (page {page}" + (f", search \"{q.strip()}\"" if q and q.strip() else "") + ")",
+        {"page": page, "page_size": page_size, "search": q}
     )
     db.commit()
 
