@@ -97,6 +97,7 @@ VIEWER = "VIEWER"
 PERMISSIONS = {
     "view": "See dashboards and records",
     "documents": "Open partners' ID and police documents",
+    "kyc_documents": "Open partners' KYC documents (Aadhaar, PAN, Voter ID, Police Certificate) - restricted to OWNER and OPERATIONS",
     "partners": "Verify, deactivate or reactivate partners",
     "trust": "Decide complaints and escalations",
     "emergency": "Assign and close emergency requests",
@@ -122,10 +123,10 @@ PERMISSIONS = {
 # portal (stored as the role_permissions setting); see effective_permissions.
 DEFAULT_ROLE_PERMISSIONS = {
     OWNER: frozenset(PERMISSIONS),
-    ADMIN: frozenset(PERMISSIONS) - {"staff"},
+    ADMIN: frozenset(PERMISSIONS) - {"staff", "kyc_documents"},
     FINANCE: frozenset({"view", "finance", "refunds", "ledger", "export"}),
     OPERATIONS: frozenset({
-        "view", "partners", "documents", "bookings", "services", "evidence",
+        "view", "partners", "documents", "kyc_documents", "bookings", "services", "evidence",
         "verification_override", "emergency", "customers", "trust",
         "communications", "export",
     }),

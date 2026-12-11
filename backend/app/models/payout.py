@@ -1,7 +1,7 @@
 from datetime import datetime
 import uuid
 
-from sqlalchemy import Column, String, Float, DateTime, ForeignKey
+from sqlalchemy import Column, String, Float, DateTime, ForeignKey, Integer
 from sqlalchemy.dialects.postgresql import UUID
 
 from app.database import Base
@@ -82,6 +82,10 @@ class BookingPayout(Base):
         index=True
     )
 
+    # Transfer retry protection
+    transfer_attempt_count = Column(Integer, nullable=False, default=0)
+    last_transfer_attempt_at = Column(DateTime, nullable=True)
+
 
 class PartnerWithdrawal(Base):
     """
@@ -133,3 +137,8 @@ class PartnerWithdrawal(Base):
     requested_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
     decided_at = Column(DateTime, nullable=True)
+
+    # Idempotency and retry protection
+    attempt_count = Column(Integer, nullable=False, default=0)
+    last_attempt_at = Column(DateTime, nullable=True)
+    idempotency_key = Column(String(100), nullable=True, unique=True)

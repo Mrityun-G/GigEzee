@@ -10,7 +10,8 @@ Opening a booking's evidence is recorded in the audit trail, as is every
 file link staff open.
 """
 
-from datetime import datetime
+import logging
+from datetime import datetime, timedelta
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -20,6 +21,8 @@ from sqlalchemy.orm import Session, aliased
 
 from app import audit, evidence_store, lifecycle, messaging
 from app.admin_common import as_uuid, iso, money, page_of, paginate, paging, parse_day, text_search
+
+logger = logging.getLogger(__name__)
 from app.authz import has_permission, require_admin, require_permission
 from app.database import get_db
 from app.models.booking import Booking
@@ -528,6 +531,82 @@ async def admin_upload(
 
 class PurgeInput(BaseModel):
     dry_run: bool = True
+    stage: Optional[str] = None  # Specific stage to purge (BEFORE, DURING, AFTER, COMPLAINT, ADMIN_REVIEW)
+    older_than_days: Optional[int] = None  # Override default retention for this run
+
+
+class RetentionPolicyInput(BaseModel):
+    # Per-stage retention periods in days
+    before: int = Field(ge=30, le=3650)
+    during: int = Field(ge=30, le=3650)
+    after: int = Field(ge=30, le=3650)
+    complaint: int = Field(ge=30, le=3650)
+    admin_review: int = Field(ge=30, le=3650)
+
+
+def _get_retention_days(db: Session) -> dict:
+    """Get configured retention days from app_config, with fallback defaults."""
+    from app.app_config import setting
+    base = setting("evidence_retention_days") or 365
+    return {
+        BEFORE: base,
+        DURING: base,
+        AFTER: base,
+        COMPLAINT: base * 2,  # Keep complaint evidence longer
+        ADMIN_REVIEW: base * 2,
+    }
+
+
+def _calculate_retain_until(stage: str, retention_days: dict) -> datetime:
+    """Calculate the retain_until date for a given stage."""
+    return datetime.utcnow() + timedelta(days=retention_days.get(stage, retention_days[BEFORE]))
+
+
+@router.get("/evidence/retention/policy")
+def get_retention_policy(
+    admin: User = Depends(require_permission("staff")),
+    db: Session = Depends(get_db),
+):
+    """Get current evidence retention policy configuration."""
+    from app.app_config import setting
+    base = setting("evidence_retention_days") or 365
+    return {
+        "base_retention_days": base,
+        "per_stage": {
+            BEFORE: base,
+            DURING: base,
+            AFTER: base,
+            COMPLAINT: base * 2,
+            ADMIN_REVIEW: base * 2,
+        },
+        "min_days": 30,
+        "max_days": 3650,
+    }
+
+
+@router.post("/evidence/retention/policy")
+def update_retention_policy(
+    data: RetentionPolicyInput,
+    admin: User = Depends(require_permission("settings")),
+    db: Session = Depends(get_db),
+):
+    """Update evidence retention policy. Only OWNER can change this."""
+    from app.authz import staff_role, OWNER
+    if staff_role(admin) != OWNER:
+        raise HTTPException(status_code=403, detail="Only Super Admins can change retention policy.")
+
+    from app.app_config import save_value
+    # Update base retention (used for BEFORE/DURING/AFTER)
+    # Complaint and admin_review use 2x base
+    save_value(db, "evidence_retention_days", data.before, staff_email(admin))
+
+    audit.record(db, admin, "evidence.retention_policy.update", "evidence", None,
+                 f"Updated retention policy: base={data.before} days",
+                 {"before": data.before, "during": data.during, "after": data.after,
+                  "complaint": data.complaint, "admin_review": data.admin_review})
+    db.commit()
+
+    return get_retention_policy(admin, db)
 
 
 @router.post("/evidence/purge")
@@ -540,8 +619,11 @@ def purge_expired(
     Remove files past their retention date. Skips any booking under
     investigation, disputed, refunded, or with an open complaint. The
     metadata row stays, so the record of what existed is kept.
+
+    Supports dry-run mode, stage-specific purge, and custom age thresholds.
     """
     from app.models.verification import BookingServiceReport
+    from app.app_config import setting
 
     now = datetime.utcnow()
     open_customer = {b for (b,) in db.query(Complaint.booking_id).filter(
@@ -554,31 +636,104 @@ def purge_expired(
         BookingDetail.lifecycle_status.in_((lifecycle.DISPUTED, lifecycle.REFUNDED)))}
     keep = open_customer | open_partner | held | disputed
 
-    due = (
-        db.query(ServiceEvidence)
-        .filter(ServiceEvidence.retain_until < now, ServiceEvidence.purged_at.is_(None))
-        .all()
+    # Get retention policy
+    retention_days = _get_retention_days(db)
+
+    # Build query for expired evidence
+    query = db.query(ServiceEvidence).filter(
+        ServiceEvidence.retain_until < now,
+        ServiceEvidence.purged_at.is_(None)
     )
+
+    # Filter by stage if specified
+    if data.stage:
+        if data.stage not in STAGES:
+            raise HTTPException(status_code=400, detail=f"Invalid stage: {data.stage}")
+        query = query.filter(ServiceEvidence.stage == data.stage)
+
+    # Filter by custom age if specified
+    if data.older_than_days:
+        cutoff = now - timedelta(days=data.older_than_days)
+        query = query.filter(ServiceEvidence.retain_until < cutoff)
+
+    due = query.all()
     to_purge = [row for row in due if row.booking_id not in keep]
     kept = len(due) - len(to_purge)
 
     if data.dry_run:
         return {"dry_run": True, "would_purge": len(to_purge), "kept_for_open_cases": kept,
-                "bytes": sum(row.size_bytes for row in to_purge)}
+                "bytes": sum(row.size_bytes for row in to_purge),
+                "by_stage": _count_by_stage(to_purge)}
 
     purged = 0
+    failed = 0
 
     for row in to_purge:
         try:
             evidence_store.purge_file(db, row)
-        except evidence_store.StorageError:
+            row.purged_at = now
+            purged += 1
+        except evidence_store.StorageError as e:
+            logger.warning(f"Failed to purge evidence {row.id}: {e}")
+            failed += 1
             continue
-        row.purged_at = now
-        purged += 1
 
     audit.record(db, admin, "evidence.purge", "evidence", None,
-                 f"Retention purge removed {purged} files ({kept} kept for open cases)",
-                 {"purged": purged, "kept": kept})
+                 f"Retention purge removed {purged} files ({kept} kept for open cases, {failed} failed)",
+                 {"purged": purged, "kept": kept, "failed": failed, "dry_run": False,
+                  "stage_filter": data.stage, "age_filter_days": data.older_than_days,
+                  "by_stage": _count_by_stage(to_purge)})
     db.commit()
 
-    return {"dry_run": False, "purged": purged, "kept_for_open_cases": kept}
+    return {"dry_run": False, "purged": purged, "kept_for_open_cases": kept, "failed": failed,
+            "by_stage": _count_by_stage(to_purge)}
+
+
+def _count_by_stage(rows: list) -> dict:
+    counts = {stage: 0 for stage in STAGES}
+    for row in rows:
+        if row.stage in counts:
+            counts[row.stage] += 1
+    return counts
+
+
+@router.post("/evidence/purge/schedule")
+def schedule_purge(
+    data: PurgeInput,
+    admin: User = Depends(require_permission("settings")),
+    db: Session = Depends(get_db),
+):
+    """
+    Schedule an automated purge job. This creates a background task that runs
+    the purge periodically. In production, this should be run via a cron job
+    or scheduler. This endpoint just records the schedule preference.
+    """
+    from app.app_config import save_value
+
+    # Store schedule config
+    schedule_config = {
+        "enabled": True,
+        "interval_hours": 24,
+        "dry_run_default": data.dry_run,
+        "stage": data.stage,
+        "older_than_days": data.older_than_days,
+    }
+    save_value(db, "evidence_purge_schedule", schedule_config, staff_email(admin))
+
+    audit.record(db, admin, "evidence.purge.schedule", "evidence", None,
+                 f"Scheduled automated evidence purge",
+                 schedule_config)
+    db.commit()
+
+    return {"scheduled": True, "config": schedule_config}
+
+
+@router.get("/evidence/purge/schedule")
+def get_purge_schedule(
+    admin: User = Depends(require_permission("staff")),
+    db: Session = Depends(get_db),
+):
+    """Get the configured purge schedule."""
+    from app.app_config import stored_value
+    config = stored_value("evidence_purge_schedule", {})
+    return {"schedule": config}

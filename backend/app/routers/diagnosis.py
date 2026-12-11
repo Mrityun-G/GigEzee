@@ -214,6 +214,7 @@ def _is_order_party(db: Session, order_id: str, firebase_uid: str) -> bool:
 @router.get("/{diagnosis_id}/photo")
 def get_diagnosis_photo(
     diagnosis_id: UUID,
+    firebase_uid: str = Depends(current_firebase_uid),
     db: Session = Depends(get_db)
 ):
     record = db.get(Diagnosis, diagnosis_id)
@@ -221,9 +222,41 @@ def get_diagnosis_photo(
     if not record:
         raise HTTPException(status_code=404, detail="Photo not found")
 
-    return Response(
-        content=record.photo,
-        media_type=record.photo_type,
-        # The photo never changes once sent
-        headers={"Cache-Control": "private, max-age=86400"},
-    )
+    # Owner of the diagnosis can always access
+    if record.created_by == firebase_uid:
+        return Response(
+            content=record.photo,
+            media_type=record.photo_type,
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
+
+    # Staff can access
+    from app.authz import is_admin
+    from app.models.user import User
+    caller = db.query(User).filter(User.firebase_uid == firebase_uid).first()
+    if caller and is_admin(caller):
+        return Response(
+            content=record.photo,
+            media_type=record.photo_type,
+            headers={"Cache-Control": "private, max-age=86400"},
+        )
+
+    # If diagnosis is attached to a booking, the partner on that booking can access
+    if record.firebase_order_id:
+        from app.models.booking import Booking
+        from app.models.booking_detail import BookingDetail
+        from app.models.partner import Partner
+
+        detail = db.query(BookingDetail).filter(BookingDetail.firebase_order_id == record.firebase_order_id).first()
+        booking = db.get(Booking, detail.booking_id) if detail else None
+
+        if booking:
+            partner = db.get(Partner, booking.partner_id)
+            if partner and partner.user_id == caller.id:
+                return Response(
+                    content=record.photo,
+                    media_type=record.photo_type,
+                    headers={"Cache-Control": "private, max-age=86400"},
+                )
+
+    raise HTTPException(status_code=403, detail="This diagnosis photo isn't yours.")

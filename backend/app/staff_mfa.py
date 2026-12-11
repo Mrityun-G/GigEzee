@@ -13,6 +13,7 @@ opens the portal.
   (clock drift), and never twice: the last accepted step is stored.
 - MAX_FAILURES wrong codes in a row lock the account's codes for
   LOCK_MINUTES. Each refusal is a security event.
+- Backup recovery codes (hashed with bcrypt) for account recovery.
 - The admin_mfa_required setting: 0 optional, 1 required for Super Admins,
   2 required for every staff member. A Super Admin can reset someone's
   authenticator (lost phone); that is audited.
@@ -25,9 +26,10 @@ import secrets
 import struct
 import time
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Optional, List
 from urllib.parse import quote
 
+import bcrypt
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.orm import Session
 
@@ -42,9 +44,17 @@ MAX_FAILURES = 5
 LOCK_MINUTES = 15
 ISSUER = "GigEzee Admin"
 
+# Recovery codes
+RECOVERY_CODE_COUNT = 10
+RECOVERY_CODE_LENGTH = 8
+RECOVERY_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # No I, O, 0, 1
+
 OPTIONAL = 0
 OWNERS = 1
 EVERYONE = 2
+
+# All staff roles that exist in the system
+STAFF_ROLES = {"OWNER", "ADMIN", "FINANCE", "OPERATIONS", "SUPPORT", "VIEWER"}
 
 
 class MfaError(Exception):
@@ -122,8 +132,23 @@ def is_enabled(row: Optional[StaffMfa]) -> bool:
 
 
 def required_for(role: Optional[str]) -> bool:
+    """
+    MFA is required for all staff roles (OWNER, ADMIN, FINANCE, OPERATIONS, SUPPORT, VIEWER).
+    The admin_mfa_required setting still controls the enforcement level:
+    0 = optional (not recommended for production)
+    1 = required for OWNER only
+    2 = required for ALL staff roles
+    """
     level = int(setting("admin_mfa_required"))
-    return level >= EVERYONE or (level >= OWNERS and role == "OWNER")
+
+    if level >= EVERYONE:
+        # Every staff role needs two-step verification
+        return role in STAFF_ROLES
+
+    if level >= OWNERS and role == "OWNER":
+        return True
+
+    return False
 
 
 def begin_setup(db: Session, email: str) -> tuple:
@@ -218,3 +243,72 @@ def remove(db: Session, email: str) -> bool:
     db.delete(row)
     db.flush()
     return True
+
+
+def generate_recovery_codes(db: Session, email: str) -> List[str]:
+    """
+    Generate new backup recovery codes for a staff member.
+    Returns the plain codes (shown once to the user).
+    """
+    row = record_for(db, email)
+    if row is None:
+        row = StaffMfa(email=email)
+        db.add(row)
+
+    # Generate unique recovery codes
+    codes = []
+    used = set()
+    while len(codes) < RECOVERY_CODE_COUNT:
+        code = "".join(secrets.choice(RECOVERY_CODE_CHARS) for _ in range(RECOVERY_CODE_LENGTH))
+        if code not in used:
+            codes.append(code)
+            used.add(code)
+
+    # Hash all codes with bcrypt
+    hashed_codes = []
+    for code in codes:
+        hashed = bcrypt.hashpw(code.encode(), bcrypt.gensalt())
+        hashed_codes.append(hashed.decode())
+
+    # Store as newline-separated hashes
+    row.recovery_codes_hash = "\n".join(hashed_codes)
+    row.recovery_codes_generated_at = datetime.utcnow()
+    db.flush()
+
+    return codes
+
+
+def verify_recovery_code(db: Session, email: str, code: str) -> bool:
+    """
+    Verify a recovery code and mark it as used (one-time use).
+    Returns True if the code was valid and not previously used.
+    """
+    row = record_for(db, email)
+    if row is None or not row.recovery_codes_hash:
+        return False
+
+    code = code.strip().upper()
+
+    hashes = row.recovery_codes_hash.split("\n")
+    for i, hashed in enumerate(hashes):
+        if not hashed:
+            continue
+        try:
+            if bcrypt.checkpw(code.encode(), hashed.encode()):
+                # Mark this code as used by removing it
+                hashes.pop(i)
+                row.recovery_codes_hash = "\n".join(hashes)
+                db.flush()
+                return True
+        except Exception:
+            continue
+
+    return False
+
+
+def has_recovery_codes(db: Session, email: str) -> bool:
+    """Check if a staff member has unused recovery codes."""
+    row = record_for(db, email)
+    if row is None or not row.recovery_codes_hash:
+        return False
+    return len([h for h in row.recovery_codes_hash.split("\n") if h]) > 0
