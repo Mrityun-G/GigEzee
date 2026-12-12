@@ -670,20 +670,17 @@ def plain(value, table_name: str, column_name: str, binary: bool):
 
 # Tables with sensitive data that should be blocked entirely from database explorer
 SENSITIVE_TABLES = {
-    "users",
-    "partners",
-    "partner_documents",
     "payments",
     "payment_webhook_events",
     "refunds",
     "financial_ledger",
     "booking_payouts",
-    "partner_withdrawals",
     "partner_payout_accounts",
     "diagnoses",
     "evidence_blobs",
     "service_evidence",
     "admin_staff",
+    
     "admin_audit_log",
     "user_sign_ins",
     "booking_details",
@@ -696,7 +693,6 @@ SENSITIVE_TABLES = {
     "verification_attempts",
     "booking_service_reports",
     "booking_status_history",
-    "booking_verifications",
     "photos",
     "admin_sessions",
 }
