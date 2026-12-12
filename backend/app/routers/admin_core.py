@@ -182,44 +182,46 @@ def start_session(
     # Two-step verification: the code is checked before any session exists
     if staff_mfa.is_enabled(staff_mfa.record_for(db, lowered)):
         mfa_code = data.mfa_code if data else None
-
-        # Try TOTP first, then recovery code
         mfa_verified = False
+        error = None
+
         if mfa_code:
-            # Check if it's a recovery code (8 alphanumeric chars)
-            is_recovery_format = len(mfa_code.strip()) == 8 and mfa_code.strip().isalnum()
+            # A backup recovery code is 8 letters/digits; TOTP codes are 6 digits
+            text = mfa_code.strip()
+            is_recovery_format = len(text) == 8 and text.isalnum()
 
             if is_recovery_format and staff_mfa.has_recovery_codes(db, lowered):
                 if staff_mfa.verify_recovery_code(db, lowered, mfa_code):
                     mfa_verified = True
-                    security_events.record("admin.mfa_recovery_used", security_events.INFO, request=request, email=lowered,
+                    security_events.record("admin.mfa_recovery_used", security_events.INFO, request=request,
+                                           email=lowered,
                                            summary="Admin signed in using backup recovery code", db=db)
 
             if not mfa_verified:
                 try:
                     staff_mfa.verify(db, lowered, mfa_code)
                     mfa_verified = True
-                except staff_mfa.MfaError:
-                    pass
+                except staff_mfa.MfaError as caught:
+                    # Keep the actual reason (locked, invalid, ...) for the reply
+                    error = caught
+        else:
+            error = staff_mfa.MfaError(
+                "mfa_required", "Enter the 6-digit code from your authenticator app, or a backup recovery code.")
 
         if not mfa_verified:
             # The wrong-code count must be saved, or the lock never comes
             db.commit()
 
-            if mfa_code is None:
+            if error.code != "mfa_required":
                 security_events.record(
-                    "admin.mfa_failed", security_events.WARNING, request=request, email=lowered,
-                    summary="Admin sign-in refused: MFA code required",
-                    details={"outcome": "mfa_required"},
+                    "admin.mfa_failed",
+                    security_events.CRITICAL if error.code == "mfa_locked" else security_events.WARNING,
+                    request=request, email=lowered,
+                    summary=("Admin authenticator codes locked after repeated wrong codes"
+                             if error.code == "mfa_locked" else "Wrong authenticator code at admin sign-in"),
+                    details={"outcome": error.code},
                 )
-                raise mfa_error(staff_mfa.MfaError("mfa_required", "Enter the 6-digit code from your authenticator app, or a backup recovery code."))
-            else:
-                security_events.record(
-                    "admin.mfa_failed", security_events.WARNING, request=request, email=lowered,
-                    summary="Wrong authenticator code or recovery code at admin sign-in",
-                    details={"outcome": "mfa_invalid"},
-                )
-                raise mfa_error(staff_mfa.MfaError("mfa_invalid", "That code isn't right. Enter the current 6-digit code from your authenticator app, or a backup recovery code."))
+            raise mfa_error(error)
 
     user = db.query(User).filter(User.firebase_uid == claims["sub"]).first()
 
