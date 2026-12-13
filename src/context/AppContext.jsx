@@ -2284,55 +2284,24 @@ const requestsRef = ref(db, requestPath);
     }
 
     let cancelled = false;
-    // Ids already shown, so only notifications that arrive later get a toast
-    let seen = null;
 
-    // The server adds some itself (a partner's ID check, a payment), so the
-    // list is fetched again every minute and whenever the app comes back
-    // to the front, not only at sign-in
-    const loadNotifications = (quiet = false) => authorizedFetch('/me/notifications')
+    authorizedFetch('/me/notifications')
       .then((rows) => {
         if (cancelled) return;
-
-        const fresh = rows.map((row) => ({
-          id: row.id,
-          target: row.target,
-          title: row.title,
-          desc: row.desc,
-          time: timeAgo(row.created_at),
-          unread: row.unread,
-          screen: row.screen,
-          tab: row.tab
-        }));
-
-        // Ones this device is still saving keep their place
-        setNotifications((previous) => [
-          ...previous.filter((n) => String(n.id).startsWith('local-')),
-          ...fresh
-        ]);
-
-        const arrived = seen
-          ? fresh.filter((n) => n.unread && !seen.has(n.id) && n.target === 'partner' && roleRef.current === 'partner')
-          : [];
-
-        seen = new Set(fresh.map((n) => n.id));
-
-        // A partner learns at once that their documents were checked
-        if (arrived.length) {
-          showToast(arrived.length === 1 ? arrived[0].title : `${arrived.length} new notifications`, 5000);
-        }
+        setNotifications(
+          rows.map((row) => ({
+            id: row.id,
+            target: row.target,
+            title: row.title,
+            desc: row.desc,
+            time: timeAgo(row.created_at),
+            unread: row.unread,
+            screen: row.screen,
+            tab: row.tab
+          }))
+        );
       })
-      .catch((error) => {
-        if (!quiet) console.warn('Failed to load notifications:', error);
-      });
-
-    loadNotifications();
-
-    const refreshIfVisible = () => {
-      if (document.visibilityState === 'visible') loadNotifications(true);
-    };
-    const notificationTimer = setInterval(refreshIfVisible, 60000);
-    document.addEventListener('visibilitychange', refreshIfVisible);
+      .catch((error) => console.warn('Failed to load notifications:', error));
 
     authorizedFetch('/me/settings')
       .then((settings) => {
@@ -2345,8 +2314,6 @@ const requestsRef = ref(db, requestPath);
 
     return () => {
       cancelled = true;
-      clearInterval(notificationTimer);
-      document.removeEventListener('visibilitychange', refreshIfVisible);
     };
     // userProfile.id appears once the backend has the user's account
   }, [authUser?.uid, userProfile?.id]);
