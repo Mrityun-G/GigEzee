@@ -154,7 +154,12 @@ def ensure_bucket() -> None:
 
 
 def put(db: Session, evidence: ServiceEvidence, data: bytes) -> None:
-    """Store the file for an evidence row that is already added to the session."""
+    """Store the file for an evidence row that is already added to the session.
+
+    Tries Supabase Storage first. If Supabase is unreachable or refuses the
+    upload, falls back to keeping the bytes in the evidence_blobs table so
+    uploads never fail completely when storage is temporarily down.
+    """
     if evidence.storage_backend == DATABASE:
         db.add(EvidenceBlob(evidence_id=evidence.id, data=data))
         return
@@ -174,11 +179,21 @@ def put(db: Session, evidence: ServiceEvidence, data: bytes) -> None:
             timeout=120,
         )
     except requests.RequestException as error:
-        raise StorageError("Couldn't reach file storage. Please try again.") from error
+        logger.warning("Supabase storage unreachable, falling back to database: %s", error)
+        evidence.storage_backend = DATABASE
+        evidence.bucket = None
+        db.add(EvidenceBlob(evidence_id=evidence.id, data=data))
+        return
 
     if response.status_code >= 400:
-        logger.warning("Evidence upload refused: %s %s", response.status_code, response.text[:200])
-        raise StorageError(f"File storage refused the upload ({response.status_code}).")
+        logger.warning(
+            "Evidence upload refused (%s), falling back to database: %s",
+            response.status_code, response.text[:200],
+        )
+        evidence.storage_backend = DATABASE
+        evidence.bucket = None
+        db.add(EvidenceBlob(evidence_id=evidence.id, data=data))
+        return
 
 
 def _link_signature(evidence_id, expires: int) -> str:
