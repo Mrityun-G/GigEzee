@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { authorizedFetch } from '../lib/authorizedFetch';
 import { ComplaintPanel } from './ComplaintPanel';
@@ -22,12 +22,8 @@ const scoreTone = (score) => {
 // Partner home tab: their reliability score, any suspension, complaints
 // waiting for a reply, and the escalations on their record.
 export const PartnerReliability = () => {
-  const { partnerProfile, notifications } = useApp();
+  const { partnerProfile } = useApp();
   const partnerId = partnerProfile?.id;
-  // A deactivation or suspension notice (they open Home) changes this
-  const latestAccountNotice = (notifications || []).find(
-    (notice) => notice.target === 'partner' && notice.tab === 'home'
-  )?.id;
 
   const [record, setRecord] = useState(null);
   const [error, setError] = useState('');
@@ -56,14 +52,6 @@ export const PartnerReliability = () => {
 
     return () => clearInterval(timer);
   }, [load]);
-
-  // ...and at once when such a notice arrives, so the card agrees with it
-  const seenNotice = useRef(latestAccountNotice);
-
-  useEffect(() => {
-    if (latestAccountNotice && latestAccountNotice !== seenNotice.current) load();
-    seenNotice.current = latestAccountNotice;
-  }, [latestAccountNotice, load]);
 
   if (!record) {
     return error ? (

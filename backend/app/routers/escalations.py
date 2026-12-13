@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, aliased
 
-from app import audit, disputes, messaging
+from app import audit, disputes
 from app.auth import current_firebase_uid
 from app.authz import (  # noqa: F401  (re-exported for older imports)
     PERMISSIONS,
@@ -554,43 +554,6 @@ def admin_overview(
     }
 
 
-# What the partner is told about a decision: (title, text, email template)
-CHECK_NOTICES = {
-    ("id", "VERIFIED"): (
-        "Your ID documents are approved",
-        "Customers now see the Verified Partner tick on your profile.",
-        "id_check_approved",
-    ),
-    ("id", "REJECTED"): (
-        "Your ID documents weren't approved",
-        "Reason: {reason}. Please upload them again here in Profile.",
-        "id_check_rejected",
-    ),
-    ("police", "VERIFIED"): (
-        "Your police certificate is approved",
-        "You can now offer services that need police verification, such as Child Care.",
-        "police_check_approved",
-    ),
-    ("police", "REJECTED"): (
-        "Your police certificate wasn't approved",
-        "Reason: {reason}. Please upload a new one here in Profile.",
-        "police_check_rejected",
-    ),
-}
-
-
-def tell_partner_about_check(db: Session, partner: Partner, kind: str, status: str, reason: str) -> None:
-    """In the partner app's notifications (opening Profile), and by email
-    when email is set up, so they needn't keep checking."""
-    title, text, template = CHECK_NOTICES[(kind, status)]
-    reason = reason.strip().rstrip(".")
-
-    messaging.notify(
-        db, db.get(User, partner.user_id), "partner", title, text.format(reason=reason),
-        screen="partner", tab="profile", email=(template, {"reason": reason}),
-    )
-
-
 class PoliceVerificationDecision(BaseModel):
     status: Literal["VERIFIED", "REJECTED"]
     reason: Optional[str] = Field(default=None, max_length=1000)
@@ -631,7 +594,6 @@ def decide_police_verification(
         + (f": {rejection_reason}" if rejection_reason else ""),
         {"status": data.status, "reason": rejection_reason or None}
     )
-    tell_partner_about_check(db, partner, "police", data.status, rejection_reason)
     db.commit()
 
     return {
@@ -682,7 +644,6 @@ def decide_id_verification(
         + (f": {rejection_reason}" if rejection_reason else ""),
         {"status": data.status, "reason": rejection_reason or None}
     )
-    tell_partner_about_check(db, partner, "id", data.status, rejection_reason)
     db.commit()
 
     return {
@@ -877,13 +838,6 @@ def deactivate_partner(
         f"Deactivated: {partner.deactivation_reason}",
         {"reason": partner.deactivation_reason}
     )
-    reason = partner.deactivation_reason.rstrip(".")
-    messaging.notify(
-        db, db.get(User, partner.user_id), "partner", "Your partner account is deactivated",
-        f"Reason: {reason}. Customers can't book you until GigEzee reactivates your "
-        "account; jobs you already accepted can still be finished.",
-        screen="partner", tab="home", email=("partner_deactivated", {"reason": reason}),
-    )
     db.commit()
 
     return admin_partner_response(partner)
@@ -907,11 +861,6 @@ def reactivate_partner(
     partner.deactivation_reason = None
 
     audit.record(db, admin, "partner.reactivate", "partner", partner.id, "Reactivated")
-    messaging.notify(
-        db, db.get(User, partner.user_id), "partner", "Your partner account is active again",
-        "Customers can book you again. Go online to get new jobs.",
-        screen="partner", tab="home", email=("partner_reactivated", {}),
-    )
     db.commit()
 
     return admin_partner_response(partner)
