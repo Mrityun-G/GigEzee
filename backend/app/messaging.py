@@ -44,6 +44,39 @@ SMS_TEMPLATES = {
     "refund_processed": "GigEzee: Rs {amount} refunded for {service}. It reaches your account in 5-7 working days. Ref {ref}.",
     "payout_paid": "GigEzee: Rs {amount} has been paid to your account. Ref {ref}.",
     "complaint_update": "GigEzee: your complaint about {service} was updated: {status}.",
+    "id_check_approved": (
+        "GigEzee: your ID documents are approved. Customers now see the "
+        "Verified Partner tick on your profile."
+    ),
+    "id_check_rejected": (
+        "GigEzee: your ID documents weren't approved. Reason: {reason}. "
+        "Please upload them again from Profile in the partner app."
+    ),
+    "police_check_approved": (
+        "GigEzee: your police clearance certificate is approved. You can now "
+        "offer services that need police verification, such as Child Care."
+    ),
+    "police_check_rejected": (
+        "GigEzee: your police clearance certificate wasn't approved. Reason: "
+        "{reason}. Please upload a new one from Profile in the partner app."
+    ),
+    "partner_deactivated": (
+        "GigEzee: your partner account is deactivated, so customers can't book "
+        "you. Reason: {reason}. Jobs you already accepted can still be finished. "
+        "Contact GigEzee support if you think this is a mistake."
+    ),
+    "partner_reactivated": (
+        "GigEzee: your partner account is active again. Go online in the "
+        "partner app to get new jobs."
+    ),
+    "partner_suspended": (
+        "GigEzee: you won't get new jobs until {until}: you have {strikes} "
+        "strikes in the last {days} days. Latest: {reason}."
+    ),
+    "partner_suspension_lifted": (
+        "GigEzee: your suspension is lifted because a strike was overturned. "
+        "You can get new jobs again."
+    ),
 }
 
 # Never logged, never stored, never shown to staff
@@ -55,6 +88,14 @@ EMAIL_SUBJECTS = {
     "refund_processed": "Refund processed",
     "payout_paid": "Payout sent",
     "complaint_update": "Update on your complaint",
+    "id_check_approved": "Your ID documents are approved",
+    "id_check_rejected": "Your ID documents need another look",
+    "police_check_approved": "Your police certificate is approved",
+    "police_check_rejected": "Your police certificate needs another look",
+    "partner_deactivated": "Your partner account is deactivated",
+    "partner_reactivated": "Your partner account is active again",
+    "partner_suspended": "You're suspended from new jobs",
+    "partner_suspension_lifted": "Your suspension is lifted",
 }
 
 

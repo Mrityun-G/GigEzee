@@ -156,7 +156,7 @@ PLATFORM_SETTINGS = {
     },
     "email_enabled": {
         "group": "Notifications", "label": "Send email",
-        "hint": "Payment, refund and complaint updates by email, when SMTP is configured.",
+        "hint": "Payment, refund and complaint updates, and partners' check results and account changes, by email when SMTP is configured.",
         "permission": "settings", "boolean": True,
     },
 }
