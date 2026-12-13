@@ -87,7 +87,9 @@ export const PartnerDashboard = () => {
     cycleServiceRadius,
     trustFee,
     platformCommissionPercent,
-    refreshPartnerOverview
+    refreshPartnerOverview,
+    notifications,
+    markNotificationsRead
   } = useApp();
 
   // Earnings tab Refresh: reloads the overview and the payouts list
@@ -222,6 +224,25 @@ export const PartnerDashboard = () => {
     setActiveTab(tabId);
     rootRef.current?.scrollIntoView({ block: 'start' });
   };
+
+  // The bell: what GigEzee told this partner (ID checks, job updates)
+  const [showNotices, setShowNotices] = useState(false);
+  const noticeMenuRef = useRef(null);
+  const partnerNotices = notifications.filter((n) => n.target === 'partner');
+  const hasPartnerUnread = partnerNotices.some((n) => n.unread);
+  // Changes when an ID or police check result arrives, so Profile reloads them
+  const latestCheckNotice = partnerNotices.find((n) => n.tab === 'profile')?.id;
+
+  useEffect(() => {
+    if (!showNotices) return undefined;
+
+    const closeOutside = (event) => {
+      if (!noticeMenuRef.current?.contains(event.target)) setShowNotices(false);
+    };
+
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [showNotices]);
 
   const SERVICE_RADIUS_KM = partnerStats.serviceRadiusKm || 5;
 
@@ -827,7 +848,7 @@ export const PartnerDashboard = () => {
     return () => {
       cancelled = true;
     };
-  }, [partnerProfile?.id]);
+  }, [partnerProfile?.id, latestCheckNotice]);
 
   const pickIdDocument = (kind) => {
     idKindRef.current = kind;
@@ -936,7 +957,7 @@ export const PartnerDashboard = () => {
     return () => {
       cancelled = true;
     };
-  }, [partnerProfile?.id]);
+  }, [partnerProfile?.id, latestCheckNotice]);
 
   const handlePoliceCertificateSelected = async (event) => {
     const file = event.target.files?.[0];
@@ -1141,20 +1162,18 @@ export const PartnerDashboard = () => {
           </button>
 
           <div className="flex items-center gap-2 shrink-0">
+          <div className="relative" ref={noticeMenuRef}>
           <button
-            aria-label="Notifications"
-            onClick={() =>
-              hasIncomingJob
-                ? switchPartnerTab('jobs')
-                : showToast('No new notifications')
-            }
+            aria-label={hasPartnerUnread ? 'Notifications (new)' : 'Notifications'}
+            aria-expanded={showNotices}
+            onClick={() => setShowNotices((open) => !open)}
             title="Notifications"
             className="relative w-10 h-10 flex items-center justify-center rounded-full bg-[#eff4ff] hover:bg-[#dce9ff] text-[#a14000] active:scale-95 transition-all border border-slate-200"
           >
             <span
               className="material-symbols-outlined text-[20px]"
               style={{
-                fontVariationSettings: hasIncomingJob
+                fontVariationSettings: hasIncomingJob || hasPartnerUnread
                   ? "'FILL' 1"
                   : "'FILL' 0"
               }}
@@ -1162,10 +1181,87 @@ export const PartnerDashboard = () => {
               notifications
             </span>
 
-            {hasIncomingJob && (
-              <span className="absolute top-1.5 right-2 w-2.5 h-2.5 rounded-full bg-[#ff6a00] ring-2 ring-[#eff4ff] animate-pulse" />
+            {(hasIncomingJob || hasPartnerUnread) && (
+              <span className={`absolute top-1.5 right-2 w-2.5 h-2.5 rounded-full bg-[#ff6a00] ring-2 ring-[#eff4ff] ${hasIncomingJob ? 'animate-pulse' : ''}`} />
             )}
           </button>
+
+          {showNotices && (
+            <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto bg-white rounded-2xl shadow-2xl border border-slate-100 p-3 z-50">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100 mb-2">
+                <span className="font-bold text-sm text-[#0b1c30]">
+                  Notifications
+                </span>
+
+                {hasPartnerUnread && (
+                  <button
+                    onClick={() => markNotificationsRead('partner')}
+                    className="text-[11px] font-semibold text-primary"
+                  >
+                    Mark all read
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {hasIncomingJob && (
+                  <button
+                    onClick={() => {
+                      setShowNotices(false);
+                      switchPartnerTab('jobs');
+                    }}
+                    className="p-2 rounded-xl text-left bg-[#ffdbcc]/60"
+                  >
+                    <span className="block font-bold text-xs text-[#7b2f00]">
+                      New job request waiting
+                    </span>
+                    <span className="block text-[11px] text-slate-600 mt-0.5">
+                      Open Jobs to accept or decline it.
+                    </span>
+                  </button>
+                )}
+
+                {!hasIncomingJob && partnerNotices.length === 0 && (
+                  <p className="text-xs text-slate-400 text-center py-4">
+                    No notifications yet
+                  </p>
+                )}
+
+                {partnerNotices.map((notice) => (
+                  <button
+                    key={notice.id}
+                    onClick={() => {
+                      setShowNotices(false);
+
+                      if (PARTNER_TABS.includes(notice.tab)) {
+                        switchPartnerTab(notice.tab);
+                      }
+                    }}
+                    className={`p-2 rounded-xl text-left transition-colors ${
+                      notice.unread ? 'bg-[#eff4ff]' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex items-start justify-between gap-2">
+                      <span className="font-bold text-xs text-[#0b1c30]">
+                        {notice.title}
+                      </span>
+
+                      <span className="text-[10px] text-slate-400 shrink-0">
+                        {notice.time}
+                      </span>
+                    </span>
+
+                    {notice.desc && (
+                      <span className="block text-[11px] text-slate-600 mt-0.5">
+                        {notice.desc}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          </div>
 
           {/* Partner Profile Avatar */}
           <button
