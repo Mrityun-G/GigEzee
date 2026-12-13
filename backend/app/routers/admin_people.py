@@ -2,15 +2,18 @@
 Admin dashboard: customers, partners and how they sign in.
 """
 
+import re
 from datetime import datetime
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased, defer
 
-from app import audit
+from app import audit, authz, sign_ins
 from app.admin_common import (
     STEP_LABELS, is_deleted, iso, money, number, page_of, paginate, paging,
     text_search, user_brief,
@@ -18,6 +21,7 @@ from app.admin_common import (
 from app.authz import ROLE_LABELS, require_admin, require_permission, staff_role
 from app.database import get_db
 from app.escalations import is_deactivated, is_suspended
+from app.firebase_rtdb import link_partner_owner
 from app.models.booking import Booking
 from app.models.booking_detail import BookingDetail, BookingRecipient
 from app.models.client_error import ClientError
@@ -31,9 +35,10 @@ from app.models.partner_service import PartnerService
 from app.models.payout import BookingPayout, PartnerPayoutAccount, PartnerWithdrawal
 from app.models.review import Review
 from app.models.service import Service
-from app.models.staff import UserSignIn
+from app.models.staff import StaffMember, UserSignIn
 from app.models.user import User
 from app.presence import is_present, presence_cutoff
+from app.routers.partner import ALLOWED_SERVICE_RADII_KM
 from app.sign_ins import (
     account_kind, firebase_accounts, main_provider, provider_label,
 )
@@ -708,6 +713,190 @@ def list_partners(
             "verified": int(counts_row[6] or 0),
         },
     )
+
+
+class NewPartnerService(BaseModel):
+    service_id: UUID
+    # Their own price; none means the catalog price
+    price_override: Optional[float] = Field(default=None, gt=0, le=100000)
+
+
+class NewPartner(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    email: EmailStr
+    phone: str = Field(max_length=20)
+    experience_years: int = Field(default=0, ge=0, le=60)
+    service_radius_km: int = 5
+    services: List[NewPartnerService] = Field(default_factory=list, max_length=50)
+
+    @field_validator("name")
+    @classmethod
+    def check_name(cls, value):
+        value = " ".join(value.split())
+        if len(value) < 2:
+            raise ValueError("Enter the partner's full name")
+        return value
+
+    @field_validator("phone")
+    @classmethod
+    def check_phone(cls, value):
+        digits = re.sub(r"\D", "", value)[-10:]
+        if not re.fullmatch(r"[6-9]\d{9}", digits):
+            raise ValueError("Enter a valid 10-digit mobile number")
+        return digits
+
+    @field_validator("service_radius_km")
+    @classmethod
+    def check_radius(cls, value):
+        if value not in ALLOWED_SERVICE_RADII_KM:
+            raise ValueError(
+                "Travel distance must be one of "
+                + ", ".join(f"{km} km" for km in ALLOWED_SERVICE_RADII_KM)
+            )
+        return value
+
+    @field_validator("services")
+    @classmethod
+    def check_services(cls, value):
+        ids = [item.service_id for item in value]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Each service can only be added once")
+        return value
+
+
+@router.post("/partners", status_code=201)
+def add_partner(
+    data: NewPartner,
+    staff: User = Depends(require_permission("partners")),
+    db: Session = Depends(get_db),
+):
+    """
+    Signs up a partner for them, e.g. someone recruited in person. Makes
+    their Firebase login here rather than waiting for them to sign up: an
+    account that only existed by email would go to whoever first signed up
+    with that (unverified) address. They choose a password from the reset
+    email the portal sends, then log in to the partner app as usual.
+    Documents are uploaded next, through the partner's own upload routes.
+    """
+    email = data.email.strip().lower()
+
+    if db.query(User.id).filter(func.lower(User.email) == email).first():
+        raise HTTPException(
+            status_code=409,
+            detail="An account already uses this email. Find it under Customers or Partners instead.",
+        )
+
+    if email in authz.ADMIN_EMAILS or getattr(db.get(StaffMember, email), "active", False):
+        raise HTTPException(
+            status_code=409,
+            detail="This email belongs to a GigEzee staff member. A partner needs their own email.",
+        )
+
+    wanted = [item.service_id for item in data.services]
+    services = (
+        {service.id: service for service in db.query(Service).filter(Service.id.in_(wanted))}
+        if wanted else {}
+    )
+
+    for service_id in wanted:
+        service = services.get(service_id)
+
+        if service is None:
+            raise HTTPException(
+                status_code=404,
+                detail="One of the chosen services no longer exists. Reload the page and try again.",
+            )
+
+        if not service.is_active:
+            raise HTTPException(
+                status_code=409,
+                detail=f"{service.title} is switched off in the catalog.",
+            )
+
+        # Same rule as the partner adding it themselves: a new partner
+        # has no approved police certificate yet
+        if service.requires_police_verification:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"{service.title} is only for police-verified partners. Add it "
+                    "once their police certificate is approved."
+                ),
+            )
+
+    try:
+        uid = sign_ins.create_password_login(email, data.name)
+    except sign_ins.LoginNotCreated as error:
+        raise HTTPException(status_code=error.status_code, detail=str(error))
+
+    try:
+        user = User(
+            firebase_uid=uid,
+            name=data.name,
+            email=email,
+            phone=data.phone,
+            role="PARTNER",
+            email_verified=False,
+            sign_in_provider="password",
+        )
+        db.add(user)
+        db.flush()
+
+        partner = Partner(
+            user_id=user.id,
+            experience_years=data.experience_years,
+            hourly_rate=0.0,
+            is_online=False,
+            is_verified=False,
+            service_radius_km=data.service_radius_km,
+        )
+        db.add(partner)
+        db.flush()
+
+        for item in data.services:
+            db.add(PartnerService(
+                partner_id=partner.id,
+                service_id=item.service_id,
+                experience_years=data.experience_years,
+                price_override=item.price_override,
+                is_active=True,
+            ))
+
+        titles = [services[item.service_id].title for item in data.services]
+
+        audit.record(
+            db, staff, "partner.create", "partner", partner.id,
+            f"Added partner {data.name} ({email})",
+            {
+                "email": email,
+                "phone": data.phone,
+                "experience_years": data.experience_years,
+                "service_radius_km": data.service_radius_km,
+                "services": titles,
+            },
+        )
+        db.commit()
+    except Exception as error:
+        db.rollback()
+        # Don't leave a login behind that no account uses
+        sign_ins.delete_login(uid)
+
+        if isinstance(error, IntegrityError):
+            raise HTTPException(status_code=409, detail="An account already uses this email.")
+
+        raise
+
+    # Lets the database rules know this login owns the partner id
+    link_partner_owner(partner.id, uid)
+
+    return {
+        "id": partner.id,
+        "user_id": user.id,
+        "name": user.name,
+        "email": user.email,
+        "phone": user.phone,
+        "services": titles,
+    }
 
 
 @router.get("/partners/{partner_id}")

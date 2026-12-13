@@ -1,9 +1,10 @@
-import React from 'react';
-import { BadgeCheck, Radio, Star } from 'lucide-react';
+import React, { useState } from 'react';
+import { BadgeCheck, Radio, Star, UserPlus } from 'lucide-react';
 import { useDebounced, usePagedFilters, useResource } from '../hooks';
-import { useInspect, useRoute } from '../context';
+import { useInspect, useRoute, useStaff } from '../context';
+import AddPartnerDialog from './AddPartnerDialog';
 import {
-  Badge, Card, Chip, DataTable, FilterRow, Loaded, PageHeader, Pagination, PersonCell, SearchInput,
+  Badge, Button, Card, Chip, DataTable, FilterRow, Loaded, PageHeader, Pagination, PersonCell, SearchInput,
   Select, StatusBadge
 } from '../ui';
 import {
@@ -29,6 +30,8 @@ const POLICE_OPTIONS = [
 export default function Partners({ section }) {
   const route = useRoute();
   const inspect = useInspect();
+  const { can } = useStaff();
+  const [adding, setAdding] = useState(false);
   const services = useResource('/admin/services');
   const [filters, setFilter] = usePagedFilters({
     q: '',
@@ -53,6 +56,17 @@ export default function Partners({ section }) {
         number={section.number}
         title={section.title}
         description="Every service partner: their applications and ID checks, the services they offer, ratings, reliability, earnings and payouts. Open a partner to approve documents, deactivate or reactivate them, or add a warning."
+        actions={can('partners') && (
+          <Button variant="primary" icon={UserPlus} onClick={() => setAdding(true)}>Add partner</Button>
+        )}
+      />
+
+      <AddPartnerDialog
+        open={adding}
+        onClose={() => setAdding(false)}
+        services={services.data?.items}
+        onAdded={() => resource.reload()}
+        onOpen={(id) => inspect('partner', id)}
       />
 
       <FilterRow>

@@ -93,3 +93,49 @@ test.describe('Scenario H: a customer cannot use the admin portal', () => {
     }
   });
 });
+
+test.describe('Scenario I: staff add a partner and approve their documents', () => {
+  test('the form adds the partner, and approving in the side panel updates the list behind it', async ({ page }) => {
+    const errors = watchErrors(page);
+    const stamp = Date.now();
+    const name = `Nina Kumar ${stamp}`;
+    const email = `nina.${stamp}@example.com`;
+    const pdf = (file) => ({ name: file, mimeType: 'application/pdf', buffer: Buffer.from(`%PDF-1.4\n${'0'.repeat(200)}`) });
+
+    await page.goto(`${OWNER_PORTAL}#/partners`);
+    await page.getByRole('button', { name: 'Add partner' }).click();
+    const form = page.getByRole('dialog', { name: 'Add a partner' });
+
+    // Nothing filled in: the form says what's missing and sends nothing
+    await form.getByRole('button', { name: 'Add partner' }).click();
+    await expect(form.getByText("Enter the partner's full name.")).toBeVisible();
+
+    await form.getByLabel('Full name').fill(name);
+    await form.getByLabel('Mobile number').fill('98400 12345');
+    await form.getByLabel('Email').fill(email);
+    // A new partner has no approved police certificate
+    await expect(form.getByRole('checkbox', { name: /Child Care/ })).toBeDisabled();
+    await form.getByRole('checkbox', { name: /Plumbing/ }).check();
+    await form.getByLabel(/: their price/).fill('450');
+    await form.getByLabel('Aadhaar').setInputFiles(pdf('aadhaar.pdf'));
+    await form.getByLabel('PAN card').setInputFiles(pdf('pan.pdf'));
+    await form.getByLabel('Voter ID').setInputFiles(pdf('voter.pdf'));
+    await form.getByRole('button', { name: 'Add partner' }).click();
+
+    const done = page.getByRole('dialog', { name: 'Partner added' });
+    await expect(done.getByText(`${name}'s partner account and login are made for ${email}.`)).toBeVisible();
+    await expect(done.getByText('Offers: Plumbing & Repair.')).toBeVisible();
+    await expect(done.getByText('Voter ID uploaded, waiting in Partner verification.')).toBeVisible();
+    await done.getByRole('button', { name: 'Close' }).click();
+
+    // Approving in the side panel changes the row behind it, with no reload
+    const row = page.locator('tbody tr', { hasText: name });
+    await expect(row.getByText('ID: Waiting for review')).toBeVisible();
+    await row.click();
+    await page.getByRole('button', { name: 'Approve ID' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Approve', exact: true }).click();
+    await expect(row.getByText('Verified tick')).toBeVisible();
+
+    expect(errors).toEqual([]);
+  });
+});
