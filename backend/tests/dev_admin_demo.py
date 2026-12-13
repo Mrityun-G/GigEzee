@@ -381,6 +381,11 @@ from app.routers.admin_finance import backfill
 evidence_store.USE_SUPABASE = False
 lifecycle_mod.write_live_order = lambda order_id, fields: True
 
+# "Add partner" makes a Firebase login; the demo has no Firebase
+import app.sign_ins as sign_ins_mod
+sign_ins_mod.create_password_login = lambda email, name: f"demo-partner-{uuid.uuid4().hex[:12]}"
+sign_ins_mod.delete_login = lambda uid: True
+
 with Session() as db:
     for booking in db.query(Booking).all():
         lifecycle_mod.refresh(db, booking, None, "SYNC", reason="Demo history")

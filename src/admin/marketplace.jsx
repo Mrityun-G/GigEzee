@@ -4,7 +4,7 @@ import {
   UserCheck
 } from 'lucide-react';
 import { adminFetch, mediaUrl, openSignedLink } from './api';
-import { useResource } from './hooks';
+import { announceChange, useResource } from './hooks';
 import { useNavigate, useStaff } from './context';
 import {
   Badge, Button, Card, DataTable, EmptyState, KeyValue, Loaded, Notice, PermissionNote, StatusBadge, SubHeading,
@@ -23,6 +23,7 @@ export const useStaffAction = (reload) => {
       const result = await adminFetch(path, { method, body });
       toast(success, 'good');
       reload?.();
+      announceChange();
       return result || true;
     } catch (error) {
       toast(error.message, 'critical');

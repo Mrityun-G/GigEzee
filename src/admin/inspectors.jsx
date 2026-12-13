@@ -4,7 +4,7 @@ import {
   RotateCcw, ShieldAlert, Star, TriangleAlert, UserCheck, Users
 } from 'lucide-react';
 import { adminFetch, mediaUrl, openProtectedFile } from './api';
-import { useResource } from './hooks';
+import { announceChange, useResource } from './hooks';
 import { useInspect, useStaff } from './context';
 import { AccountControls, BookingControls } from './marketplace';
 import {
@@ -38,6 +38,8 @@ const useAct = (reload) => {
       await adminFetch(path, { method, body });
       toast(success, 'good');
       reload();
+      // The list behind the panel shows the change too
+      announceChange();
       return true;
     } catch (error) {
       toast(error.message, 'critical');
@@ -646,7 +648,7 @@ const PersonCard = ({ title, person, onOpen, extra }) => (
 );
 
 const ChatTranscript = ({ bookingId }) => {
-  const resource = useResource(`/admin/bookings/${bookingId}/chat`);
+  const resource = useResource(`/admin/bookings/${bookingId}/chat`, undefined, { followChanges: false });
 
   return (
     <Shell resource={resource}>
