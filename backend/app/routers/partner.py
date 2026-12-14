@@ -11,6 +11,7 @@ from app.auth import current_firebase_uid
 from app.authz import (
     has_permission,
     is_admin,
+    owns_partner,
     require_admin,
     require_own_partner,
     require_permission,
@@ -202,6 +203,15 @@ def get_police_verification(
     return police_verification_response(partner, document)
 
 
+def record_staff_upload(db: Session, caller: User, partner: Partner, label: str) -> None:
+    """Staff upload documents for partners they add; the audit trail says who."""
+    if not owns_partner(caller, partner):
+        audit.record(
+            db, caller, "document.upload", "partner", partner.id,
+            f"Uploaded the partner's {label}",
+        )
+
+
 @router.post("/{identifier}/police-verification")
 async def upload_police_certificate(
     identifier: UUID,
@@ -234,6 +244,7 @@ async def upload_police_certificate(
     # Every new upload needs a fresh review
     partner.police_verification_status = "UNDER_REVIEW"
     partner.police_rejection_reason = None
+    record_staff_upload(db, caller, partner, "police clearance certificate")
 
     db.commit()
     db.refresh(partner)
@@ -245,11 +256,12 @@ async def upload_police_certificate(
 @router.get("/{identifier}/police-certificate")
 def download_police_certificate(
     identifier: UUID,
-    admin: User = Depends(require_permission("documents")),
+    admin: User = Depends(require_permission("kyc_documents")),
     db: Session = Depends(get_db)
 ):
     # For admins reviewing the certificate before approving it. Nobody
     # else may read it - not even the customers the partner works for.
+    # Restricted to OWNER and OPERATIONS roles via kyc_documents permission.
     partner = get_partner_or_404(db, identifier)
 
     document = db.query(PartnerDocument).filter(
@@ -374,6 +386,7 @@ async def upload_id_document(
     )
     partner.id_rejection_reason = None
     partner.is_verified = False
+    record_staff_upload(db, caller, partner, kind.replace("_", " ") + " document")
 
     db.commit()
     db.refresh(partner)
@@ -385,11 +398,12 @@ async def upload_id_document(
 def download_id_document(
     identifier: UUID,
     kind: str,
-    admin: User = Depends(require_permission("documents")),
+    admin: User = Depends(require_permission("kyc_documents")),
     db: Session = Depends(get_db)
 ):
     # For staff checking the document. Nobody else may read it - not
     # even the partner's customers.
+    # Restricted to OWNER and OPERATIONS roles via kyc_documents permission.
     document_type = id_document_type(kind)
     partner = get_partner_or_404(db, identifier)
 

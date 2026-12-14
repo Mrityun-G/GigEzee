@@ -697,12 +697,13 @@ check("open emergencies on the map", len(loc["emergencies"]) == 1, loc["emergenc
 r = client.get("/admin/notifications")
 notes = r.json()
 # Four seeded, plus the "Payout sent" the partner got when finance marked
-# their withdrawal paid above
+# their withdrawal paid, Ravi's "deactivated" and "active again", and Sita's
+# "ID documents are approved" above
 check("notifications with read history",
-      notes["summary"]["total"] == 5 and notes["summary"]["unread"] == 3 and notes["summary"]["read_rate"] == 40.0,
+      notes["summary"]["total"] == 8 and notes["summary"]["unread"] == 6 and notes["summary"]["read_rate"] == 25.0,
       notes["summary"])
 r = client.get("/admin/notifications?unread=true&target=partner")
-check("filter: unread partner notifications", notes and r.json()["total"] == 2, r.json()["total"])
+check("filter: unread partner notifications", notes and r.json()["total"] == 5, r.json()["total"])
 r = client.post("/admin/notifications", json={"audience": "user", "user_id": str(MEENA), "title": "Hello from GigEzee"})
 check("a viewer can't send notifications (403)", r.status_code == 403, r.status_code)
 as_user("support-uid")
@@ -900,6 +901,247 @@ check("...filtered by action", r.json()["total"] == 1 and r.json()["items"][0]["
       r.json()["items"])
 r = client.get(f"/admin/audit?target_id={SITA}")
 check("...or by what it was done to", r.json()["total"] >= 2, r.json()["total"])
+
+# ---------- Partners are told about checks and account changes ----------
+import app.messaging as messaging
+from app.escalations import STRIKES_TO_SUSPEND
+
+emails = []
+real_configured, real_sender = messaging.email_configured, messaging.email_sender
+messaging.email_configured = lambda: True
+messaging.email_sender = lambda to, subject, text: emails.append((to, subject, text))
+
+with TestSession() as s:
+    RAVI_USER, SITA_USER = s.get(Partner, RAVI).user_id, s.get(Partner, SITA).user_id
+
+
+def notices(user_id):
+    with TestSession() as s:
+        return [(n.target, n.title, n.description, n.screen, n.tab) for n in
+                s.query(Notification).filter(Notification.user_id == user_id).order_by(Notification.created_at)]
+
+
+ravi_titles = [n[1] for n in notices(RAVI_USER)]
+check("deactivating a partner (above) told them why, in the partner app",
+      ("partner", "Your partner account is deactivated",
+       "Reason: Testing roles. Customers can't book you until GigEzee reactivates your account; "
+       "jobs you already accepted can still be finished.", "partner", "home") in notices(RAVI_USER),
+      notices(RAVI_USER))
+check("...and reactivating them told them too",
+      "Your partner account is active again" in ravi_titles
+      and ravi_titles.index("Your partner account is deactivated") < ravi_titles.index("Your partner account is active again"),
+      ravi_titles)
+check("approving Sita's ID documents (above) told her",
+      "Your ID documents are approved" in [n[1] for n in notices(SITA_USER)], notices(SITA_USER))
+
+as_user("owner-uid")
+r = client.post(f"/admin/partners/{SITA}/id-verification",
+                json={"status": "REJECTED", "reason": "  The PAN photo is blurred. "})
+check("rejecting the ID documents tells the partner why, in their app",
+      r.status_code == 200 and notices(SITA_USER)[-1] == (
+          "partner", "Your ID documents weren't approved",
+          "Reason: The PAN photo is blurred. Please upload them again here in Profile.", "partner", "profile"),
+      notices(SITA_USER))
+check("...and by email", emails and emails[-1][0] == "sita@example.com"
+      and emails[-1][1] == "Your ID documents need another look" and "The PAN photo is blurred." in emails[-1][2],
+      emails)
+r = client.post(f"/admin/partners/{SITA}/id-verification", json={"status": "VERIFIED"})
+check("approving them does too",
+      r.status_code == 200 and notices(SITA_USER)[-1][1] == "Your ID documents are approved"
+      and emails[-1][1] == "Your ID documents are approved", (notices(SITA_USER)[-1], emails[-1]))
+
+r = client.post(f"/admin/partners/{SITA}/police-verification", json={"status": "REJECTED", "reason": "Expired"})
+check("a rejected police certificate is in their notifications",
+      r.status_code == 200 and notices(SITA_USER)[-1][1:3] == (
+          "Your police certificate wasn't approved", "Reason: Expired. Please upload a new one here in Profile."),
+      notices(SITA_USER)[-1])
+r = client.post(f"/admin/partners/{SITA}/police-verification", json={"status": "VERIFIED"})
+check("...and so is an approved one",
+      r.status_code == 200 and notices(SITA_USER)[-1][1] == "Your police certificate is approved"
+      and emails[-1][1] == "Your police certificate is approved", notices(SITA_USER)[-1])
+told = len(notices(SITA_USER))
+r = client.post(f"/admin/partners/{SITA}/id-verification", json={"status": "REJECTED"})
+check("a rejection without a reason is refused, and nobody is told (422)",
+      r.status_code == 422 and len(notices(SITA_USER)) == told, r.text)
+
+strike_ids = []
+for number in range(1, STRIKES_TO_SUSPEND + 1):
+    r = client.post("/admin/escalations", json={"partner_id": str(SITA), "severity": "STRIKE",
+                                                "reason": f"No-show at a booked job ({number})."})
+    strike_ids.append(r.json().get("id"))
+suspended = [n for n in notices(SITA_USER) if n[1].startswith("You're suspended until ")]
+check(f"{STRIKES_TO_SUSPEND} strikes suspend the partner, and they're told until when and why",
+      r.status_code == 200 and len(suspended) == 1 and suspended[0][4] == "home"
+      and "strikes in the last 30 days, so you won't get new jobs until then. Latest: No-show at a booked job (" in suspended[0][2],
+      suspended or notices(SITA_USER)[-3:])
+check("...by email too", emails[-1][1] == "You're suspended from new jobs"
+      and "Latest: No-show at a booked job (" in emails[-1][2], emails[-1])
+
+r = client.post(f"/admin/escalations/{strike_ids[-1]}/overturn", json={"note": "Customer confirmed the visit"})
+check("overturning a strike lifts the suspension, and they're told",
+      r.status_code == 200 and notices(SITA_USER)[-1][1:3] == (
+          "Your suspension is lifted", "A strike was overturned, so you can get new jobs again. Go online when you're ready.")
+      and emails[-1][1] == "Your suspension is lifted", notices(SITA_USER)[-1])
+
+r = client.post(f"/admin/partners/{SITA}/deactivate", json={"reason": "Repeated no-shows."})
+check("deactivation is emailed as well",
+      r.status_code == 200 and notices(SITA_USER)[-1][1] == "Your partner account is deactivated"
+      and emails[-1][1] == "Your partner account is deactivated" and "Reason: Repeated no-shows." in emails[-1][2],
+      (notices(SITA_USER)[-1], emails[-1]))
+r = client.post(f"/admin/partners/{SITA}/reactivate")
+check("...and so is reactivation", r.status_code == 200 and emails[-1][1] == "Your partner account is active again",
+      emails[-1])
+
+with TestSession() as s:
+    s.query(User).filter(User.id == SITA_USER).update({User.notifications_enabled: False})
+    s.commit()
+told, sent = len(notices(SITA_USER)), len(emails)
+client.post(f"/admin/partners/{SITA}/deactivate", json={"reason": "Testing the switch"})
+check("a partner who switched notifications off isn't sent any",
+      len(notices(SITA_USER)) == told and len(emails) == sent, (notices(SITA_USER)[-1], emails[-1]))
+
+messaging.email_configured, messaging.email_sender = real_configured, real_sender
+
+# ---------- Staff add a partner ----------
+import app.sign_ins as sign_ins
+
+NEW_PARTNER = {
+    "name": "  Nina   Kumar ", "email": "Nina.Partner@Example.com", "phone": "+91 98400 12345",
+    "experience_years": 4, "service_radius_km": 10,
+    "services": [{"service_id": str(PLUMBING_ID), "price_override": 450}],
+}
+
+
+def partner_rows(email):
+    with TestSession() as s:
+        return s.query(User).filter(User.email == email).count()
+
+
+as_user("support-uid")
+r = client.post("/admin/partners", json=NEW_PARTNER)
+check("support can't add a partner (403)", r.status_code == 403, r.status_code)
+as_user("viewer-uid")
+r = client.post("/admin/partners", json=NEW_PARTNER)
+check("nor can a viewer (403)", r.status_code == 403, r.status_code)
+
+as_user("owner-uid")
+r = client.post("/admin/partners", json=NEW_PARTNER)
+check("adding a partner needs Firebase to make the login (503, nothing saved)",
+      r.status_code == 503 and "FIREBASE_SERVICE_ACCOUNT" in r.json()["detail"]
+      and partner_rows("nina.partner@example.com") == 0, r.text)
+
+made, removed = [], []
+real_create, real_delete = sign_ins.create_password_login, sign_ins.delete_login
+
+
+def fake_create(email, name):
+    made.append((email, name))
+    return f"made-uid-{len(made)}"
+
+
+sign_ins.create_password_login = fake_create
+sign_ins.delete_login = lambda uid: removed.append(uid) or True
+
+for label, change in (
+    ("a phone number that isn't a mobile", {"phone": "12345"}),
+    ("a travel distance the app doesn't offer", {"service_radius_km": 7}),
+    ("the same service twice", {"services": NEW_PARTNER["services"] * 2}),
+    ("a price of nothing", {"services": [{"service_id": str(PLUMBING_ID), "price_override": 0}]}),
+    ("a one-letter name", {"name": " N "}),
+):
+    r = client.post("/admin/partners", json={**NEW_PARTNER, **change})
+    check(f"refuses {label} (422)", r.status_code == 422, r.status_code)
+
+r = client.post("/admin/partners", json={**NEW_PARTNER, "email": "MEENA@example.com"})
+check("refuses an email an account already uses, whatever its case (409)",
+      r.status_code == 409 and not made, r.text)
+with TestSession() as s:
+    s.add(StaffMember(email="recruiter@gigezee.in", role="OPERATIONS", added_by="owner@gigezee.in"))
+    s.commit()
+r = client.post("/admin/partners", json={**NEW_PARTNER, "email": "Recruiter@gigezee.in"})
+check("refuses the email of a staff member who has no account yet (409)", r.status_code == 409 and "staff" in r.json()["detail"], r.text)
+r = client.post("/admin/partners", json={**NEW_PARTNER, "email": "ghost@gigezee.in"})
+check("...even an owner's that has no account yet (409)", r.status_code == 409 and not made, r.text)
+r = client.post("/admin/partners", json={**NEW_PARTNER, "services": [{"service_id": str(CHILD_CARE_ID)}]})
+check("refuses a police-only service for a partner with no approved certificate (409)",
+      r.status_code == 409 and "police" in r.json()["detail"] and not made, r.text)
+r = client.post("/admin/partners", json={**NEW_PARTNER, "services": [{"service_id": str(uuid.uuid4())}]})
+check("refuses a service that doesn't exist (404)", r.status_code == 404 and not made, r.text)
+
+r = client.post("/admin/partners", json=NEW_PARTNER)
+body = r.json()
+check("an owner adds a partner", r.status_code == 201 and body["services"] == [PLUMBING_TITLE], r.text)
+check("...making one login for the lower-case email and tidied name",
+      made == [("nina.partner@example.com", "Nina Kumar")], made)
+NINA = body.get("id")
+
+with TestSession() as s:
+    nina_u = s.query(User).filter(User.email == "nina.partner@example.com").one()
+    nina = s.query(Partner).filter(Partner.user_id == nina_u.id).one()
+    offers = s.query(PartnerService).filter(PartnerService.partner_id == nina.id).all()
+    check("...as a partner account on that login",
+          nina_u.role == "PARTNER" and nina_u.firebase_uid == "made-uid-1" and nina_u.phone == "9840012345"
+          and nina_u.sign_in_provider == "password" and not nina_u.email_verified, vars(nina_u))
+    check("...with experience and travel distance, and no ticks yet",
+          nina.experience_years == 4 and nina.service_radius_km == 10 and not nina.is_verified
+          and nina.id_check_status == "NOT_SUBMITTED" and nina.police_verification_status == "NOT_SUBMITTED"
+          and not nina.is_online, vars(nina))
+    check("...offering plumbing at their own price",
+          [(o.service_id, o.price_override, o.experience_years, o.is_active) for o in offers]
+          == [(PLUMBING_ID, 450, 4, True)], offers)
+
+added = audit_actions("partner.create")
+check("...in the audit trail", added and added[-1].target_id == str(NINA) and added[-1].staff_role == "OWNER"
+      and added[-1].details["services"] == [PLUMBING_TITLE], added and added[-1].summary)
+
+r = client.get("/admin/partners?q=nina.partner")
+check("...and in the partner list", r.json()["total"] == 1 and r.json()["items"][0]["id"] == NINA, r.text[:300])
+
+r = client.post("/admin/partners", json=NEW_PARTNER)
+check("adding them twice (409)", r.status_code == 409 and len(made) == 1, r.text)
+
+r = client.post(f"/partners/{NINA}/id-documents/aadhaar",
+                files={"file": ("aadhaar.pdf", b"%PDF-1.4\n" + b"0" * 200, "application/pdf")})
+check("staff upload the new partner's documents", r.status_code == 200, r.text)
+uploaded = audit_actions("document.upload")
+check("...and the upload is recorded", uploaded and uploaded[-1].target_id == str(NINA), uploaded)
+
+with_token("made-uid-1", "nina.partner@example.com", provider="password")
+r = client.post("/users/sync", json={"firebase_uid": "made-uid-1", "name": "Nina Kumar",
+                                     "email": "nina.partner@example.com", "role": "PARTNER"})
+check("the partner's first log-in finds the account staff made",
+      r.status_code == 200 and r.json()["id"] == body["user_id"] and r.json()["role"] == "PARTNER", r.text)
+with TestSession() as s:
+    check("...without making a second partner profile",
+          s.query(Partner).filter(Partner.user_id == uuid.UUID(body["user_id"])).count() == 1)
+r = client.post(f"/partners/{NINA}/id-documents/pan",
+                files={"file": ("pan.pdf", b"%PDF-1.4\n" + b"0" * 200, "application/pdf")})
+check("...and their own upload isn't put in the staff audit trail",
+      r.status_code == 200 and len(audit_actions("document.upload")) == len(uploaded), r.text)
+
+
+def racing_create(email, name):
+    # Someone signs up with the same email while the login is being made
+    with TestSession() as s:
+        s.add(User(id=uuid.uuid4(), firebase_uid="racer-uid", name="Racer", email=email, role="MEMBER"))
+        s.commit()
+    return "made-uid-race"
+
+
+as_user("owner-uid")
+sign_ins.create_password_login = racing_create
+r = client.post("/admin/partners", json={**NEW_PARTNER, "email": "race@example.com"})
+check("a clash while saving is a 409, and the unused login is removed",
+      r.status_code == 409 and removed == ["made-uid-race"], (r.status_code, removed))
+
+sign_ins.create_password_login = lambda email, name: (_ for _ in ()).throw(
+    sign_ins.LoginNotCreated("This email already has a GigEzee login.", status_code=409))
+r = client.post("/admin/partners", json={**NEW_PARTNER, "email": "has.login@example.com"})
+check("an email Firebase already has a login for (409, nothing saved)",
+      r.status_code == 409 and "already has" in r.json()["detail"] and partner_rows("has.login@example.com") == 0,
+      r.text)
+
+sign_ins.create_password_login, sign_ins.delete_login = real_create, real_delete
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

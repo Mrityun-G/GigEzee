@@ -13,6 +13,7 @@ opens the portal.
   (clock drift), and never twice: the last accepted step is stored.
 - MAX_FAILURES wrong codes in a row lock the account's codes for
   LOCK_MINUTES. Each refusal is a security event.
+- Backup recovery codes (hashed with bcrypt) for account recovery.
 - The admin_mfa_required setting: 0 optional, 1 required for Super Admins,
   2 required for every staff member. A Super Admin can reset someone's
   authenticator (lost phone); that is audited.
@@ -43,14 +44,17 @@ MAX_FAILURES = 5
 LOCK_MINUTES = 15
 ISSUER = "GigEzee Admin"
 
+# Recovery codes
+RECOVERY_CODE_COUNT = 10
+RECOVERY_CODE_LENGTH = 8
+RECOVERY_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # No I, O, 0, 1
+
 OPTIONAL = 0
 OWNERS = 1
 EVERYONE = 2
 
-# Recovery codes: 10 codes of 8 alphanumeric characters
-RECOVERY_CODE_COUNT = 10
-RECOVERY_CODE_LENGTH = 8
-RECOVERY_CODE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+# All staff roles that exist in the system
+STAFF_ROLES = {"OWNER", "ADMIN", "FINANCE", "OPERATIONS", "SUPPORT", "VIEWER"}
 
 
 class MfaError(Exception):
@@ -128,8 +132,23 @@ def is_enabled(row: Optional[StaffMfa]) -> bool:
 
 
 def required_for(role: Optional[str]) -> bool:
+    """
+    MFA is required for all staff roles (OWNER, ADMIN, FINANCE, OPERATIONS, SUPPORT, VIEWER).
+    The admin_mfa_required setting still controls the enforcement level:
+    0 = optional (not recommended for production)
+    1 = required for OWNER only
+    2 = required for ALL staff roles
+    """
     level = int(setting("admin_mfa_required"))
-    return level >= EVERYONE or (level >= OWNERS and role == "OWNER")
+
+    if level >= EVERYONE:
+        # Every staff role needs two-step verification
+        return role in STAFF_ROLES
+
+    if level >= OWNERS and role == "OWNER":
+        return True
+
+    return False
 
 
 def begin_setup(db: Session, email: str) -> tuple:

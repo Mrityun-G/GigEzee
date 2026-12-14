@@ -220,6 +220,12 @@ CREATE INDEX IF NOT EXISTS ix_service_evidence_status ON service_evidence (statu
 CREATE INDEX IF NOT EXISTS ix_service_evidence_retain_until ON service_evidence (retain_until);
 CREATE INDEX IF NOT EXISTS ix_service_evidence_created_at ON service_evidence (created_at);
 
+-- The uploader may relabel a file or take it back while its stage is open
+-- and it is unreviewed (app/routers/jobs.py). A file taken back is kept.
+ALTER TABLE service_evidence
+    ADD COLUMN IF NOT EXISTS edited_at TIMESTAMP,
+    ADD COLUMN IF NOT EXISTS withdrawn_at TIMESTAMP;
+
 -- Only used when Supabase Storage isn't configured (local development)
 CREATE TABLE IF NOT EXISTS evidence_blobs (
     evidence_id UUID PRIMARY KEY REFERENCES service_evidence(id),

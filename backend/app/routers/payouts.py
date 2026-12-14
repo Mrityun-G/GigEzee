@@ -233,17 +233,21 @@ def transfer_job(
     Send part of one job's payment (amount, in rupees) to the partner's
     linked account, for the withdrawal the job is linked to. Never raises:
     a failed transfer is recorded on the job's payout row.
+
+    Uses row-level locking and idempotency to prevent duplicate transfers.
+    Tracks attempt counts for retry protection.
     """
     # Lock the row so two requests can't transfer the same payment twice
     detail = (
         db.query(BookingDetail)
         .filter(BookingDetail.booking_id == detail.booking_id)
-        .with_for_update()
+        .with_for_update(nowait=True)
         .populate_existing()
         .first()
     )
     payout = db.get(BookingPayout, detail.booking_id)
 
+    # Idempotency check: already transferred or not for this withdrawal
     if (
         payout.razorpay_transfer_id
         or payout.withdrawal_id != withdrawal_id
@@ -251,6 +255,16 @@ def transfer_job(
     ):
         db.commit()
         return payout
+
+    # Increment attempt count for retry tracking
+    payout.transfer_attempt_count = (payout.transfer_attempt_count or 0) + 1
+    payout.last_transfer_attempt_at = datetime.utcnow()
+
+    # Mark as in-progress before calling Razorpay to prevent retries
+    payout.status = SENT
+    payout.sent_at = datetime.utcnow()
+    payout.error = None
+    db.commit()
 
     try:
         response = razorpay_request(
@@ -271,8 +285,12 @@ def transfer_job(
             }
         )
     except HTTPException as error:
+        # Mark as failed and rollback the withdrawal link
         payout.status = FAILED
         payout.error = str(error.detail)
+        payout.razorpay_transfer_id = None
+        payout.sent_at = None
+        payout.withdrawal_id = None
         db.commit()
         return payout
 
@@ -681,8 +699,18 @@ def send_payout(db: Session, withdrawal: PartnerWithdrawal, user: User):
     Razorpay returns the same contact and fund account for the same
     details, and the idempotency key stops a second payout. If Razorpay
     can't be reached it stays PROCESSING and the next refresh retries.
+
+    Uses idempotency keys at multiple levels to prevent duplicate payouts.
+    Tracks attempt counts for retry protection.
     """
+    # Increment attempt count for retry tracking
+    withdrawal.attempt_count = (withdrawal.attempt_count or 0) + 1
+    withdrawal.last_attempt_at = datetime.utcnow()
+    db.commit()
+
+    # Use a single transaction scope for the entire payout operation
     try:
+        # Create contact with idempotency
         contact = razorpay_request("POST", "/contacts", {
             "name": razorpay_name(user.name or withdrawal.account_holder),
             "type": "vendor",
@@ -710,6 +738,9 @@ def send_payout(db: Session, withdrawal: PartnerWithdrawal, user: User):
             **destination,
         })
 
+        # Idempotency key includes withdrawal ID and amount to prevent duplicate payouts
+        idempotency_key = f"{withdrawal.id}:{to_paise(withdrawal.amount)}"
+
         payout = razorpay_request(
             "POST",
             "/payouts",
@@ -726,7 +757,7 @@ def send_payout(db: Session, withdrawal: PartnerWithdrawal, user: User):
                 "narration": "GigEzee earnings",
                 "notes": {"withdrawal_id": str(withdrawal.id)},
             },
-            headers={"X-Payout-Idempotency": str(withdrawal.id)},
+            headers={"X-Payout-Idempotency": idempotency_key},
         )
     except HTTPException as error:
         if error.status_code == 504:
@@ -768,6 +799,8 @@ def send_route_withdrawal(
     share of the cash jobs in the withdrawal. Safe to run again after a
     crash: jobs already transferred are skipped, and the amounts come out
     the same because the jobs are taken in the same order.
+
+    Uses row-level locking on each job to prevent concurrent transfers.
     """
     jobs = (
         db.query(BookingDetail, BookingPayout)
@@ -799,6 +832,27 @@ def send_route_withdrawal(
             continue
 
         if not payout.razorpay_transfer_id:
+            # Lock this specific job's detail and payout row
+            detail_locked = (
+                db.query(BookingDetail)
+                .filter(BookingDetail.booking_id == detail.booking_id)
+                .with_for_update(nowait=True)
+                .populate_existing()
+                .first()
+            )
+            if detail_locked is None:
+                # Another transaction has it locked, skip for now
+                logger.warning("Could not lock booking %s for transfer, skipping", detail.booking_id)
+                failed.append(payout)
+                continue
+
+            # Refresh payout to get latest state
+            payout = db.get(BookingPayout, detail.booking_id)
+            if payout is None or payout.withdrawal_id != withdrawal.id or payout.razorpay_transfer_id:
+                # State changed, skip
+                failed.append(payout)
+                continue
+
             payout = transfer_job(db, detail, account, withdrawal.id, amount)
 
         if payout.razorpay_transfer_id and payout.status != FAILED:

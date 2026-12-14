@@ -11,14 +11,18 @@ import { ChatModal } from './components/ChatModal';
 import { VideoCall } from './components/VideoCall';
 import { EmergencyModal } from './components/EmergencyModal';
 import { startDomTranslator } from './lib/domTranslator';
+import { loadOrReload } from './lib/chunkReload';
 
 // The four screens above are what a cold visitor sees first, so they ship
 // in the main bundle. Everything below is only reachable once somebody has
 // signed in, so it downloads when they go there instead of making every
 // visitor wait for it. The map screens pull in Leaflet and the admin screen
 // is opened by a handful of people, so those are the biggest savings.
+//
+// A tab opened before a release reloads once to pick it up, instead of
+// failing to download a screen that has moved (lib/chunkReload.js).
 const screen = (load, name) =>
-  lazy(() => load().then((module) => ({ default: module[name] })));
+  lazy(() => loadOrReload(load)().then((module) => ({ default: module[name] })));
 
 const OnboardingScreen = screen(() => import('./screens/OnboardingScreen'), 'OnboardingScreen');
 const UserHomeScreen = screen(() => import('./screens/UserHomeScreen'), 'UserHomeScreen');

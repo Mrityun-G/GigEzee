@@ -1,5 +1,6 @@
 import { auth } from './firebase';
 import { BACKEND_URL } from './authorizedFetch';
+import { isChunkLoadError } from './chunkReload';
 
 // Crash reporting.
 //
@@ -38,8 +39,11 @@ const IGNORED = [
   /The play\(\) request was interrupted/i
 ];
 
+// A screen that couldn't be downloaded ("Failed to fetch dynamically
+// imported module") isn't network noise: it only gets here when the
+// automatic reload after a release didn't help (lib/chunkReload.js)
 const shouldIgnore = (message) =>
-  !message || IGNORED.some((pattern) => pattern.test(message));
+  !message || (!isChunkLoadError(message) && IGNORED.some((pattern) => pattern.test(message)));
 
 export const reportError = async (error, source = 'window') => {
   try {

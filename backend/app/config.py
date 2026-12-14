@@ -92,6 +92,14 @@ FAKE_AI = os.getenv("GIGEZEE_FAKE_AI", "").strip().lower() in {
 if FAKE_AI and ANTHROPIC_API_KEY:
     FAKE_AI = False
 
+# FAKE_AI must never be enabled in production - it serves canned answers
+# instead of real AI analysis, which would mislead members and partners
+if IS_PRODUCTION and FAKE_AI:
+    raise RuntimeError(
+        "GIGEZEE_FAKE_AI cannot be enabled in production. "
+        "Set ANTHROPIC_API_KEY and unset GIGEZEE_FAKE_AI for real diagnoses."
+    )
+
 # Gnani (api.vachana.ai) speech to text, used only where the browser
 # cannot listen for itself. Unset means the app falls back to typing.
 GNANI_API_KEY = os.getenv("GNANI_API_KEY", "").strip()

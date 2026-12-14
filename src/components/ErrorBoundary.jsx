@@ -1,5 +1,6 @@
 import React from 'react';
 import { reportError } from '../lib/errorTracking';
+import { isChunkLoadError, reloadForNewVersion } from '../lib/chunkReload';
 
 // Catches a crash during rendering.
 //
@@ -10,14 +11,20 @@ import { reportError } from '../lib/errorTracking';
 export class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { crashed: false };
+    this.state = { crashed: false, chunk: false };
   }
 
-  static getDerivedStateFromError() {
-    return { crashed: true };
+  static getDerivedStateFromError(error) {
+    return { crashed: true, chunk: isChunkLoadError(error) };
   }
 
   componentDidCatch(error, info) {
+    // A screen from an older release: reloading loads the new one. The
+    // screen loaders try this first (App.jsx); this catches the rest.
+    if (isChunkLoadError(error) && reloadForNewVersion()) {
+      return;
+    }
+
     reportError(
       Object.assign(error, {
         stack: `${error.stack || ''}\n--- component stack ---${info?.componentStack || ''}`
@@ -27,7 +34,14 @@ export class ErrorBoundary extends React.Component {
   }
 
   handleRetry = () => {
-    this.setState({ crashed: false });
+    // React keeps a screen that failed to download as failed, so drawing
+    // it again can't help: load the page again (keeping the active job)
+    if (this.state.chunk) {
+      window.location.reload();
+      return;
+    }
+
+    this.setState({ crashed: false, chunk: false });
   };
 
   handleRestart = () => {
