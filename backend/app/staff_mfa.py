@@ -26,7 +26,7 @@ import secrets
 import struct
 import time
 from datetime import datetime, timedelta
-from typing import Optional, List
+from typing import List, Optional
 from urllib.parse import quote
 
 import bcrypt
