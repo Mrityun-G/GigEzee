@@ -12,8 +12,10 @@ from app.database import get_db
 from app.models.booking import Booking
 from app.models.booking_detail import BookingDetail
 from app.models.notification import Notification
+from app.models.partner import Partner
 from app.models.user import User
 from app.routers.escalations import signed_in_user
+from app.authz import staff_role
 
 
 # =========================================================
@@ -189,12 +191,13 @@ def get_open_booking(
     db: Session = Depends(get_db)
 ):
     """
-    The member's booking that still needs them, or null: a finished job
-    that isn't paid yet, or one under way. The app remembers its booking
-    only on the device, so after a logout, a cleared browser or on
-    another phone it asks here - otherwise a completed job could no
+    The signed-in user's booking that still needs them, or null:
+    a finished job that isn't paid yet, or one under way. The app remembers
+    its booking only on the device, so after a logout, a cleared browser or
+    on another phone it asks here - otherwise a completed job could no
     longer be paid once that memory was gone.
 
+    Members are matched by their user id; partners by their partner id.
     An unpaid bill always counts. A job under way counts until
     JOB_FINISH_GRACE_HOURS after its booked time; past that it's overdue
     and escalated (app/escalations.py), not reopened on every login.
@@ -204,28 +207,55 @@ def get_open_booking(
 
     overdue_before = datetime.utcnow() - timedelta(hours=JOB_FINISH_GRACE_HOURS)
 
-    row = (
-        db.query(Booking, BookingDetail)
-        .join(BookingDetail, BookingDetail.booking_id == Booking.id)
-        .filter(
-            Booking.user_id == user.id,
-            BookingDetail.firebase_order_id.isnot(None),
-            # Phone bookings are settled on the call, not in the app
-            or_(BookingDetail.source.is_(None), BookingDetail.source != "PHONE"),
-            or_(
-                and_(
-                    Booking.status == "COMPLETED",
-                    BookingDetail.payment_status != "PAID"
-                ),
-                and_(
-                    Booking.status.in_(("ACCEPTED", "IN_PROGRESS")),
-                    Booking.booking_time > overdue_before
+    # Partners look up their own accepted/in-progress bookings via partner id.
+    # Members look up by user id. The role comes from the staff/partner table.
+    partner = db.query(Partner).filter(Partner.user_id == user.id).first()
+    if partner:
+        row = (
+            db.query(Booking, BookingDetail)
+            .join(BookingDetail, BookingDetail.booking_id == Booking.id)
+            .filter(
+                Booking.partner_id == partner.id,
+                BookingDetail.firebase_order_id.isnot(None),
+                # Phone bookings are settled on the call, not in the app
+                or_(BookingDetail.source.is_(None), BookingDetail.source != "PHONE"),
+                or_(
+                    and_(
+                        Booking.status == "COMPLETED",
+                        BookingDetail.payment_status != "PAID"
+                    ),
+                    and_(
+                        Booking.status.in_(("ACCEPTED", "IN_PROGRESS")),
+                        Booking.booking_time > overdue_before
+                    )
                 )
             )
+            .order_by(Booking.created_at.desc())
+            .first()
         )
-        .order_by(Booking.created_at.desc())
-        .first()
-    )
+    else:
+        row = (
+            db.query(Booking, BookingDetail)
+            .join(BookingDetail, BookingDetail.booking_id == Booking.id)
+            .filter(
+                Booking.user_id == user.id,
+                BookingDetail.firebase_order_id.isnot(None),
+                # Phone bookings are settled on the call, not in the app
+                or_(BookingDetail.source.is_(None), BookingDetail.source != "PHONE"),
+                or_(
+                    and_(
+                        Booking.status == "COMPLETED",
+                        BookingDetail.payment_status != "PAID"
+                    ),
+                    and_(
+                        Booking.status.in_(("ACCEPTED", "IN_PROGRESS")),
+                        Booking.booking_time > overdue_before
+                    )
+                )
+            )
+            .order_by(Booking.created_at.desc())
+            .first()
+        )
 
     if not row:
         return None

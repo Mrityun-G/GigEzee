@@ -630,6 +630,51 @@ useEffect(() => {
 
         if (restoredRole === 'partner') {
           setPartnerProfile((previous) => ({ ...previous, ...backendUser }));
+
+          // Pick the partner's active booking back up; the order listener
+          // then loads it from Firebase. Without this, a partner who
+          // accepts a job and then reloads the page loses the job because
+          // activeOrder was never saved to storage.
+          const restoreOrder = (orderId) =>
+            setActiveOrder((previous) =>
+              previous.orderId
+                ? previous
+                : { ...EMPTY_ORDER, orderId }
+            );
+
+          let savedOrderId = null;
+
+          try {
+            const saved = JSON.parse(
+              loginStorage().getItem(ACTIVE_ORDER_KEY) || 'null'
+            );
+
+            if (saved?.orderId && saved.uid === user.uid) {
+              savedOrderId = saved.orderId;
+              restoreOrder(savedOrderId);
+            }
+          } catch {
+            // Nothing saved
+          }
+
+          // Nothing remembered on this device (logged out since, storage
+          // cleared, another phone): ask the server, so a finished job
+          // can still be paid and one under way still followed. Not
+          // awaited, so the splash screen doesn't wait on it.
+          if (!savedOrderId) {
+            authorizedFetchOrNull('/me/open-booking')
+              .then((open) => {
+                if (
+                  open?.firebase_order_id &&
+                  auth.currentUser?.uid === user.uid
+                ) {
+                  restoreOrder(open.firebase_order_id);
+                }
+              })
+              .catch((error) => {
+                console.warn('Could not check for an open booking:', error.message);
+              });
+          }
         } else {
           setUserProfile((previous) => ({ ...previous, ...backendUser }));
 
@@ -824,9 +869,10 @@ const [notificationsEnabled, setNotificationsEnabled] =
 
 const [activeOrder, setActiveOrder] = useState(EMPTY_ORDER);
 
-// Remember the member's booking until it's paid and rated (or closed)
+// Remember the active booking (member or partner) until it's paid and
+// rated (or closed), so a page reload doesn't lose an in-progress job.
 useEffect(() => {
-  if (role !== 'member' || !authUser?.uid || !activeOrder.orderId) {
+  if (!authUser?.uid || !activeOrder.orderId) {
     return;
   }
 
@@ -847,7 +893,6 @@ useEffect(() => {
     // Storage unavailable (private mode); the order just won't survive a reload
   }
 }, [
-  role,
   authUser?.uid,
   activeOrder.orderId,
   activeOrder.paymentStatus,
