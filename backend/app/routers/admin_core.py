@@ -181,15 +181,41 @@ def start_session(
 
     # Two-step verification: the code is checked before any session exists
     if staff_mfa.is_enabled(staff_mfa.record_for(db, lowered)):
-        try:
-            staff_mfa.verify(db, lowered, data.mfa_code if data else None)
-        except staff_mfa.MfaError as error:
+        mfa_code = data.mfa_code if data else None
+        mfa_verified = False
+        error = None
+
+        if mfa_code:
+            # A backup recovery code is 8 letters/digits; TOTP codes are 6 digits
+            text = mfa_code.strip()
+            is_recovery_format = len(text) == 8 and text.isalnum()
+
+            if is_recovery_format and staff_mfa.has_recovery_codes(db, lowered):
+                if staff_mfa.verify_recovery_code(db, lowered, mfa_code):
+                    mfa_verified = True
+                    security_events.record("admin.mfa_recovery_used", security_events.INFO, request=request,
+                                           email=lowered,
+                                           summary="Admin signed in using backup recovery code", db=db)
+
+            if not mfa_verified:
+                try:
+                    staff_mfa.verify(db, lowered, mfa_code)
+                    mfa_verified = True
+                except staff_mfa.MfaError as caught:
+                    # Keep the actual reason (locked, invalid, ...) for the reply
+                    error = caught
+        else:
+            error = staff_mfa.MfaError(
+                "mfa_required", "Enter the 6-digit code from your authenticator app, or a backup recovery code.")
+
+        if not mfa_verified:
             # The wrong-code count must be saved, or the lock never comes
             db.commit()
 
             if error.code != "mfa_required":
                 security_events.record(
-                    "admin.mfa_failed", security_events.CRITICAL if error.code == "mfa_locked" else security_events.WARNING,
+                    "admin.mfa_failed",
+                    security_events.CRITICAL if error.code == "mfa_locked" else security_events.WARNING,
                     request=request, email=lowered,
                     summary=("Admin authenticator codes locked after repeated wrong codes"
                              if error.code == "mfa_locked" else "Wrong authenticator code at admin sign-in"),
@@ -511,6 +537,73 @@ def mfa_reset(
     db.commit()
 
     return {"reset": True, "sessions_ended": ended}
+
+
+# =========================================================
+# MFA RECOVERY CODES (app/staff_mfa.py)
+# =========================================================
+
+class RecoveryGenerateInput(BaseModel):
+    pass
+
+
+class RecoveryVerifyInput(BaseModel):
+    code: str = Field(min_length=8, max_length=8, pattern=r"^[A-Z2-7]+$")
+
+
+@router.post("/mfa/recovery/generate")
+def mfa_generate_recovery(
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Generate new backup recovery codes. Shown once, then never again."""
+    email = staff_email_of(admin)
+    codes = staff_mfa.generate_recovery_codes(db, email)
+
+    audit.record(db, admin, "mfa.recovery_generated", "staff", email,
+                 "Generated new backup recovery codes")
+    security_events.record("admin.mfa_recovery_generated", security_events.INFO, request=request, user=admin,
+                           summary="Backup recovery codes generated", db=db)
+    db.commit()
+
+    return {"codes": codes}
+
+
+@router.post("/mfa/recovery/verify")
+def mfa_verify_recovery(
+    data: RecoveryVerifyInput,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Verify a backup recovery code (one-time use)."""
+    email = staff_email_of(admin)
+
+    if staff_mfa.verify_recovery_code(db, email, data.code):
+        audit.record(db, admin, "mfa.recovery_used", "staff", email,
+                     "Used a backup recovery code to sign in")
+        security_events.record("admin.mfa_recovery_used", security_events.INFO, request=request, user=admin,
+                               summary="Backup recovery code used for sign-in", db=db)
+        db.commit()
+        return {"valid": True}
+
+    audit.record(db, admin, "mfa.recovery_failed", "staff", email,
+                 "Invalid or used backup recovery code")
+    security_events.record("admin.mfa_recovery_failed", security_events.WARNING, request=request, user=admin,
+                           summary="Invalid backup recovery code", db=db)
+    raise HTTPException(status_code=401, detail="Invalid or already used recovery code")
+
+
+@router.get("/mfa/recovery/status")
+def mfa_recovery_status(
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Check if recovery codes are available."""
+    email = staff_email_of(admin)
+    has_codes = staff_mfa.has_recovery_codes(db, email)
+    return {"has_recovery_codes": has_codes}
 
 
 # =========================================================

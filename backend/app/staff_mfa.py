@@ -25,9 +25,10 @@ import secrets
 import struct
 import time
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import List, Optional
 from urllib.parse import quote
 
+import bcrypt
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy.orm import Session
 
@@ -45,6 +46,11 @@ ISSUER = "GigEzee Admin"
 OPTIONAL = 0
 OWNERS = 1
 EVERYONE = 2
+
+# Recovery codes: 10 codes of 8 alphanumeric characters
+RECOVERY_CODE_COUNT = 10
+RECOVERY_CODE_LENGTH = 8
+RECOVERY_CODE_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 
 
 class MfaError(Exception):
@@ -218,3 +224,72 @@ def remove(db: Session, email: str) -> bool:
     db.delete(row)
     db.flush()
     return True
+
+
+def generate_recovery_codes(db: Session, email: str) -> List[str]:
+    """
+    Generate new backup recovery codes for a staff member.
+    Returns the plain codes (shown once to the user).
+    """
+    row = record_for(db, email)
+    if row is None:
+        row = StaffMfa(email=email)
+        db.add(row)
+
+    # Generate unique recovery codes
+    codes = []
+    used = set()
+    while len(codes) < RECOVERY_CODE_COUNT:
+        code = "".join(secrets.choice(RECOVERY_CODE_CHARS) for _ in range(RECOVERY_CODE_LENGTH))
+        if code not in used:
+            codes.append(code)
+            used.add(code)
+
+    # Hash all codes with bcrypt
+    hashed_codes = []
+    for code in codes:
+        hashed = bcrypt.hashpw(code.encode(), bcrypt.gensalt())
+        hashed_codes.append(hashed.decode())
+
+    # Store as newline-separated hashes
+    row.recovery_codes_hash = "\n".join(hashed_codes)
+    row.recovery_codes_generated_at = datetime.utcnow()
+    db.flush()
+
+    return codes
+
+
+def verify_recovery_code(db: Session, email: str, code: str) -> bool:
+    """
+    Verify a recovery code and mark it as used (one-time use).
+    Returns True if the code was valid and not previously used.
+    """
+    row = record_for(db, email)
+    if row is None or not row.recovery_codes_hash:
+        return False
+
+    code = code.strip().upper()
+
+    hashes = row.recovery_codes_hash.split("\n")
+    for i, hashed in enumerate(hashes):
+        if not hashed:
+            continue
+        try:
+            if bcrypt.checkpw(code.encode(), hashed.encode()):
+                # Mark this code as used by removing it
+                hashes.pop(i)
+                row.recovery_codes_hash = "\n".join(hashes)
+                db.flush()
+                return True
+        except Exception:
+            continue
+
+    return False
+
+
+def has_recovery_codes(db: Session, email: str) -> bool:
+    """Check if a staff member has unused recovery codes."""
+    row = record_for(db, email)
+    if row is None or not row.recovery_codes_hash:
+        return False
+    return len([h for h in row.recovery_codes_hash.split("\n") if h]) > 0
