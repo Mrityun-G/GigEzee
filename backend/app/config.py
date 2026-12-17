@@ -74,11 +74,49 @@ ALLOWED_ORIGINS = [
 
 # GigEzee AI reads a photo of the broken thing and works out what a
 # partner should check. Unset means the feature is off and members pick
-# a service themselves.
+# a service themselves. Supports Cohere (active) and Anthropic (future).
+COHERE_API_KEY = os.getenv("COHERE_API_KEY", "").strip()
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 
-# Serve canned diagnoses instead of calling Claude, so the camera flow
-# can be tested on a deployed backend with no API key and no charges.
+COHERE_VISION_MODEL = (
+    os.getenv("COHERE_VISION_MODEL", "command-a-vision-07-2025").strip()
+    or "command-a-vision-07-2025"
+)
+ANTHROPIC_VISION_MODEL = (
+    os.getenv("ANTHROPIC_VISION_MODEL", "claude-opus-5-5").strip()
+    or "claude-opus-5-5"
+)
+
+# Optional explicit override ("cohere" or "anthropic"). When unset, Cohere
+# is preferred whenever COHERE_API_KEY is set, falling back to Anthropic.
+AI_PROVIDER_PREFERENCE = os.getenv("GIGEZEE_AI_PROVIDER", "").strip().lower()
+
+
+def active_ai_provider() -> Optional[str]:
+    if AI_PROVIDER_PREFERENCE == "anthropic" and ANTHROPIC_API_KEY:
+        return "anthropic"
+    if AI_PROVIDER_PREFERENCE == "cohere" and COHERE_API_KEY:
+        return "cohere"
+    if COHERE_API_KEY:
+        return "cohere"
+    if ANTHROPIC_API_KEY:
+        return "anthropic"
+    return None
+
+
+def active_ai_model() -> str:
+    provider = active_ai_provider()
+    if provider == "anthropic":
+        return ANTHROPIC_VISION_MODEL
+    if provider == "cohere":
+        return COHERE_VISION_MODEL
+    return COHERE_VISION_MODEL if AI_PROVIDER_PREFERENCE != "anthropic" else ANTHROPIC_VISION_MODEL
+
+
+HAS_AI_KEY = bool(COHERE_API_KEY or ANTHROPIC_API_KEY)
+
+# Serve canned diagnoses instead of calling a vision model, so the camera
+# flow can be tested on a deployed backend with no API key and no charges.
 # The answers are fixed text, not real analysis: every one is marked
 # [DEV FAKE] in summary_for_partner so the rows can be found and
 # deleted. Never leave this on once a real key is set - see
@@ -89,7 +127,7 @@ FAKE_AI = os.getenv("GIGEZEE_FAKE_AI", "").strip().lower() in {
 
 # A real key is what the feature should run on; the fake is only a
 # stand-in while there isn't one
-if FAKE_AI and ANTHROPIC_API_KEY:
+if FAKE_AI and HAS_AI_KEY:
     FAKE_AI = False
 
 # FAKE_AI must never be enabled in production - it serves canned answers
@@ -97,7 +135,7 @@ if FAKE_AI and ANTHROPIC_API_KEY:
 if IS_PRODUCTION and FAKE_AI:
     raise RuntimeError(
         "GIGEZEE_FAKE_AI cannot be enabled in production. "
-        "Set ANTHROPIC_API_KEY and unset GIGEZEE_FAKE_AI for real diagnoses."
+        "Set COHERE_API_KEY (or ANTHROPIC_API_KEY) and unset GIGEZEE_FAKE_AI for real diagnoses."
     )
 
 # Gnani (api.vachana.ai) speech to text, used only where the browser

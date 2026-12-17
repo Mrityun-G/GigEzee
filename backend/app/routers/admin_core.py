@@ -32,7 +32,7 @@ from app.authz import (
     require_admin, require_permission,
 )
 from app.config import (
-    ALLOWED_ORIGINS, ANTHROPIC_API_KEY, COMPLAINT_RESPONSE_HOURS,
+    ALLOWED_ORIGINS, ANTHROPIC_API_KEY, COHERE_API_KEY, COMPLAINT_RESPONSE_HOURS,
     ESCALATION_SWEEP_MINUTES, ESCALATIONS_FROM, FAKE_AI, GNANI_API_KEY,
     IVR_PHONE_NUMBER, IVR_PUBLIC_URL, JOB_FINISH_GRACE_HOURS,
     JOB_START_GRACE_HOURS, PARTNER_PRESENCE_MINUTES, RAZORPAY_KEY_ID,
@@ -40,7 +40,7 @@ from app.config import (
     RELIABILITY_DAYS, ROUTE_BUSINESS_CATEGORY, ROUTE_BUSINESS_SUBCATEGORY,
     STRIKE_POINTS, STRIKE_WINDOW_DAYS, STRIKES_TO_SUSPEND, SUPABASE_SERVICE_ROLE_KEY,
     SUPABASE_URL, SUSPENSION_DAYS, TWILIO_AUTH_TOKEN, WARNING_POINTS,
-    env_setting, firebase_project_id,
+    active_ai_provider, env_setting, firebase_project_id,
 )
 from app.database import get_db
 from app.models.booking import Booking
@@ -1186,11 +1186,21 @@ def system_status(
             "Paying partners their withdrawals",
         ),
         integration(
-            "ai", "GigEzee AI (Claude)",
-            "ok" if ANTHROPIC_API_KEY else ("warning" if FAKE_AI else "off"),
-            "API key set" if ANTHROPIC_API_KEY else (
-                "Canned answers (GIGEZEE_FAKE_AI): no photo is really analysed" if FAKE_AI
-                else "ANTHROPIC_API_KEY isn't set, so the camera diagnosis is off"
+            "ai",
+            (
+                "GigEzee AI (Cohere)" if active_ai_provider() == "cohere"
+                else ("GigEzee AI (Claude)" if active_ai_provider() == "anthropic" else "GigEzee AI")
+            ),
+            "ok" if (COHERE_API_KEY or ANTHROPIC_API_KEY) else ("warning" if FAKE_AI else "off"),
+            (
+                "COHERE_API_KEY set" if active_ai_provider() == "cohere"
+                else (
+                    "ANTHROPIC_API_KEY set" if active_ai_provider() == "anthropic"
+                    else (
+                        "Canned answers (GIGEZEE_FAKE_AI): no photo is really analysed" if FAKE_AI
+                        else "COHERE_API_KEY / ANTHROPIC_API_KEY aren't set, so the camera diagnosis is off"
+                    )
+                )
             ),
             "Reading customers' photos of a problem",
         ),
@@ -1301,7 +1311,7 @@ def system_status(
 
 SECRET_NAMES = (
     "DATABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "RAZORPAY_KEY_SECRET",
-    "TWILIO_AUTH_TOKEN", "ANTHROPIC_API_KEY", "GNANI_API_KEY",
+    "TWILIO_AUTH_TOKEN", "COHERE_API_KEY", "ANTHROPIC_API_KEY", "GNANI_API_KEY",
     "FIREBASE_SERVICE_ACCOUNT",
 )
 

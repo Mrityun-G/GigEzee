@@ -51,12 +51,12 @@ export default function AIManagement({ section }) {
                 </div>
                 {model.status === 'canned answers' && (
                   <Notice tone="warning" className="mt-3">
-                    GIGEZEE_FAKE_AI is on and no ANTHROPIC_API_KEY is set, so customers get fixed answers and no photo is really analysed. Rows marked “Canned” below came from it.
+                    GIGEZEE_FAKE_AI is on and neither COHERE_API_KEY nor ANTHROPIC_API_KEY is set, so customers get fixed answers and no photo is really analysed. Rows marked “Canned” below came from it.
                   </Notice>
                 )}
                 {model.status === 'off' && (
                   <Notice tone="info" className="mt-3">
-                    ANTHROPIC_API_KEY isn&apos;t set, so the app hides the camera diagnosis and customers pick a service themselves.
+                    Neither COHERE_API_KEY nor ANTHROPIC_API_KEY is set, so the app hides the camera diagnosis and customers pick a service themselves.
                   </Notice>
                 )}
               </Card>
