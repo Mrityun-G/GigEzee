@@ -24,7 +24,9 @@ from app.admin_common import (
 )
 from app.ai_diagnosis import MODEL
 from app.authz import require_admin, require_permission
-from app.config import ANTHROPIC_API_KEY, FAKE_AI
+from app.config import (
+    ANTHROPIC_API_KEY, COHERE_API_KEY, FAKE_AI, active_ai_model, active_ai_provider,
+)
 from app.database import Base, get_db
 from app.models.booking import Booking
 from app.models.booking_detail import BookingDetail, BookingRecipient
@@ -286,10 +288,14 @@ def ai_diagnoses(
             ],
         },
         model={
-            "name": MODEL,
-            "api_key_set": bool(ANTHROPIC_API_KEY),
+            "name": active_ai_model() or MODEL,
+            "provider": active_ai_provider(),
+            "api_key_set": bool(COHERE_API_KEY or ANTHROPIC_API_KEY),
             "fake_mode": bool(FAKE_AI),
-            "status": "live" if ANTHROPIC_API_KEY else ("canned answers" if FAKE_AI else "off"),
+            "status": (
+                "live" if (COHERE_API_KEY or ANTHROPIC_API_KEY)
+                else ("canned answers" if FAKE_AI else "off")
+            ),
         },
     )
 

@@ -11,7 +11,7 @@ from app.ai_diagnosis import (
     diagnose as diagnose_with_ai,
 )
 from app.auth import current_firebase_uid
-from app.config import ANTHROPIC_API_KEY, FAKE_AI
+from app.config import ANTHROPIC_API_KEY, COHERE_API_KEY, FAKE_AI
 from app.database import get_db
 from app.file_checks import read_checked
 from app.fake_diagnosis import diagnose as diagnose_with_canned_answer
@@ -57,9 +57,10 @@ def diagnosis_available():
     caller the answers are canned, so a tester can tell the two apart
     without reading summary_for_partner.
     """
+    has_key = bool(COHERE_API_KEY or ANTHROPIC_API_KEY)
     return {
-        "available": bool(ANTHROPIC_API_KEY) or FAKE_AI,
-        "fake": FAKE_AI and not ANTHROPIC_API_KEY,
+        "available": has_key or FAKE_AI,
+        "fake": FAKE_AI and not has_key,
     }
 
 

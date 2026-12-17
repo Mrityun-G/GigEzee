@@ -224,6 +224,118 @@ response = client.get("/diagnosis/available")
 check("availability endpoint answers", response.status_code == 200
       and "available" in response.json())
 
+# ---------- Cohere provider integration & normalization (mocked HTTP) ----------
+import json as _json
+from unittest.mock import patch
+import app.ai_diagnosis as ai_diag
+
+captured_cohere_calls = []
+
+
+class _FakeResponse:
+    def __init__(self, status_code, body):
+        self.status_code = status_code
+        self._body = body
+        self.text = _json.dumps(body)
+
+    def json(self):
+        return self._body
+
+
+def _mock_cohere_post(url, headers=None, json=None, timeout=None):
+    captured_cohere_calls.append({"url": url, "headers": headers, "json": json, "timeout": timeout})
+    return _FakeResponse(
+        200,
+        {
+            "finish_reason": "COMPLETE",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": _json.dumps({
+                            "appliance": "Ceiling fan",
+                            "confidence": "high",
+                            "photo_problem": "",
+                            "service_title": "Electrical Works",
+                            "likely_causes": [
+                                {
+                                    "cause": "The fan capacitor may have worn out",
+                                    "why": "Humming without spinning points to a weak capacitor.",
+                                    "likelihood": "high",
+                                }
+                            ],
+                            "questions_for_member": [],
+                            "safety_warning": "  ",
+                            "urgency": "routine",
+                            "summary_for_partner": "Fan hums, slow spin. Check capacitor.",
+                        }),
+                    }
+                ],
+            },
+        },
+    )
+
+
+orig_cohere = ai_diag.COHERE_API_KEY
+orig_anthropic = ai_diag.ANTHROPIC_API_KEY
+orig_pref = ai_diag.AI_PROVIDER_PREFERENCE
+orig_router_cohere = diagnosis_r.COHERE_API_KEY
+orig_router_anthropic = diagnosis_r.ANTHROPIC_API_KEY
+orig_router_fake = diagnosis_r.FAKE_AI
+
+try:
+    ai_diag.COHERE_API_KEY = "test-cohere-key"
+    ai_diag.ANTHROPIC_API_KEY = "test-anthropic-key"
+    ai_diag.AI_PROVIDER_PREFERENCE = ""
+    check("Cohere is preferred when both keys are set",
+          ai_diag._selected_provider() == "cohere")
+
+    ai_diag.AI_PROVIDER_PREFERENCE = "anthropic"
+    check("GIGEZEE_AI_PROVIDER=anthropic switches back to Anthropic",
+          ai_diag._selected_provider() == "anthropic")
+
+    ai_diag.AI_PROVIDER_PREFERENCE = ""
+    with patch("app.ai_diagnosis.requests.post", side_effect=_mock_cohere_post):
+        cohere_result = ai_diag.diagnose(
+            b"\xff\xd8\xff\x00fake-jpg",
+            "image/jpeg",
+            ["Electrical Works", "AC & Appliance"],
+            member_note="fan is humming slowly",
+            language="en",
+        )
+
+    check("Cohere v2 chat endpoint called",
+          len(captured_cohere_calls) == 1
+          and captured_cohere_calls[0]["url"] == "https://api.cohere.com/v2/chat")
+    check("Cohere bearer auth header sent",
+          captured_cohere_calls[0]["headers"]["Authorization"] == "Bearer test-cohere-key")
+    check("Cohere image_url data URI sent",
+          captured_cohere_calls[0]["json"]["messages"][1]["content"][1]["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+    cohere_schema = captured_cohere_calls[0]["json"]["response_format"]["schema"]
+    check("Cohere schema strips unsupported array minItems/maxItems",
+          "minItems" not in cohere_schema["properties"]["likely_causes"]
+          and "maxItems" not in cohere_schema["properties"]["likely_causes"]
+          and "maxItems" not in cohere_schema["properties"]["questions_for_member"])
+    check("Cohere result routes to valid service and turns blanks into None",
+          cohere_result["service_title"] == "Electrical Works"
+          and cohere_result["photo_problem"] is None
+          and cohere_result["safety_warning"] is None)
+
+    diagnosis_r.COHERE_API_KEY = "test-cohere-key"
+    diagnosis_r.ANTHROPIC_API_KEY = ""
+    diagnosis_r.FAKE_AI = False
+    avail = client.get("/diagnosis/available").json()
+    check("COHERE_API_KEY enables /diagnosis/available without fake mode",
+          avail == {"available": True, "fake": False})
+finally:
+    ai_diag.COHERE_API_KEY = orig_cohere
+    ai_diag.ANTHROPIC_API_KEY = orig_anthropic
+    ai_diag.AI_PROVIDER_PREFERENCE = orig_pref
+    diagnosis_r.COHERE_API_KEY = orig_router_cohere
+    diagnosis_r.ANTHROPIC_API_KEY = orig_router_anthropic
+    diagnosis_r.FAKE_AI = orig_router_fake
+
 print()
 print(f"{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

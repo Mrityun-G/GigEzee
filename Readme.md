@@ -15,7 +15,7 @@ GigEzee (formerly **KOODAM**) is a community home-services marketplace connectin
 ## Key Features
 
 - **Customer, Partner & Admin Portals** — Dedicated flows for customers (`/`), service partners (`/partner` or `VITE_PORTAL=partner`), and staff operations (`src/admin` / `admin-portal/`).
-- **AI Problem Diagnosis** — Customers can photograph a repair issue for automated diagnosis and service matching powered by Anthropic Claude (`ANTHROPIC_API_KEY`), with an optional canned dev mode (`GIGEZEE_FAKE_AI`).
+- **AI Problem Diagnosis** — Customers can photograph a repair issue for automated diagnosis and service matching powered by Cohere Command A Vision (`COHERE_API_KEY`, with Anthropic Claude via `ANTHROPIC_API_KEY` retained for future use and an optional canned dev mode via `GIGEZEE_FAKE_AI`).
 - **Live GPS Tracking & Nearby Map** — Real-time partner availability, neighborhood discovery, and live job tracking using Firebase Realtime Database and Leaflet/OpenStreetMap (with optional OSRM routing via `VITE_OSRM_URL`).
 - **Double OTP Verification & Job Evidence** — Server-issued arrival and completion codes (`POST /jobs/{order}/arrival/*` and `completion/*`) with optional Twilio SMS delivery, plus before/during/after photo and video evidence uploads stored in Supabase Storage.
 - **Payments, Ledger & Partner Payouts** — Razorpay checkout and webhook verification, cash job confirmation, refunds, an append-only financial ledger, configurable trust fee and platform commission, and partner payouts/withdrawals via Razorpay Route and RazorpayX.
@@ -33,7 +33,7 @@ GigEzee (formerly **KOODAM**) is a community home-services marketplace connectin
 - **Frontend:** React 18, Vite 6, Tailwind CSS 3, Leaflet / React-Leaflet, Lucide Icons, Capacitor 8 (Android)
 - **Backend:** FastAPI, Uvicorn, SQLAlchemy 2, Pydantic, Python
 - **Auth, Data & Storage:** Firebase Authentication, Firebase Realtime Database, Firebase Storage, Supabase (PostgreSQL & Storage)
-- **Integrations:** Razorpay / RazorpayX, Twilio (SMS & IVR), Anthropic Claude, Gnani Speech-to-Text
+- **Integrations:** Razorpay / RazorpayX, Twilio (SMS & IVR), Cohere Vision / Anthropic Claude, Gnani Speech-to-Text
 - **Testing:** Node test runner, Python test suites (`backend/tests/`), Playwright (`test:e2e`), Firebase Emulator rules tests (`test:rules`)
 
 ---
@@ -66,7 +66,7 @@ Copy the example environment files and fill in your credentials:
 - Frontend: copy `.env.example` to `.env`
 - Backend: copy `backend/.env.example` to `backend/.env`
 
-> Never put server secrets (`DATABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `RAZORPAY_KEY_SECRET`, `ANTHROPIC_API_KEY`, `GNANI_API_KEY`, `TWILIO_AUTH_TOKEN`, `GIGEZEE_SECRET_KEY`) in `.env` `VITE_*` variables—they belong in `backend/.env`.
+> Never put server secrets (`DATABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `RAZORPAY_KEY_SECRET`, `COHERE_API_KEY`, `ANTHROPIC_API_KEY`, `GNANI_API_KEY`, `TWILIO_AUTH_TOKEN`, `GIGEZEE_SECRET_KEY`) in `.env` `VITE_*` variables—they belong in `backend/.env`.
 
 ### 2. Run the Backend
 
