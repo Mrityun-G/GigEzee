@@ -1,5 +1,3 @@
-# GigEzee
-
 GigEzee (formerly **KOODAM**) is a community home-services marketplace connecting customers with verified local service partners across categories including **Cleaning & Sanitize**, **Electrical Works**, **Plumbing & Repair**, **AC & Appliance**, **Carpentry & Decor**, **Painting & Decor**, **Tech & Wi-Fi**, and **Elder & Pets**, along with emergency community assistance.
 
 ---
