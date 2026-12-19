@@ -106,8 +106,8 @@ app = FastAPI(
 if FAKE_AI:
     logging.getLogger(__name__).warning(
         "GIGEZEE_FAKE_AI is ON - GigEzee AI is returning canned answers "
-        "and no photo is being analysed. Set ANTHROPIC_API_KEY (and drop "
-        "GIGEZEE_FAKE_AI) for real diagnoses."
+        "and no photo is being analysed. Set COHERE_API_KEY (or ANTHROPIC_API_KEY) "
+        "and drop GIGEZEE_FAKE_AI for real diagnoses."
     )
 
 
