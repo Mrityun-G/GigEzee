@@ -1,0 +1,195 @@
+# Deploying GigEzee on Google Cloud
+
+This moves the API from Render to **Cloud Run** and the two websites from
+Vercel to **Firebase Hosting**, in the Google Cloud project
+`gigezee-518310`. Supabase (database, avatar and evidence storage) and the
+Firebase project the apps sign in with stay as they are.
+
+| Part | Today | On Google Cloud |
+|---|---|---|
+| FastAPI backend | Render | Cloud Run service `gigezee-api` |
+| Container image | built by Render | Cloud Build, stored in Artifact Registry `gigezee` |
+| Backend secrets | Render environment | Secret Manager (`gigezee-*`) |
+| Daily database backup | Render Cron Job + disk | Cloud Run job `gigezee-backup` + Cloud Scheduler + Cloud Storage bucket |
+| Customer and partner app | Vercel | Firebase Hosting, site `gigezee-518310` |
+| Admin portal | Vercel (`admin-portal/`) | Firebase Hosting, site `gigezee-518310-admin` |
+| Logs | Render logs | Cloud Logging (automatic) |
+
+Everything runs from `deploy/gcp/deploy.sh` in **Cloud Shell** (the `>_`
+button at the top right of the Google Cloud console). Each step can be run
+again safely.
+
+---
+
+## 1. Pick the region
+
+The API makes several database queries for each request, so it should sit
+next to the database. The Supabase pooler address in `DATABASE_URL`
+names the database's region:
+
+| `DATABASE_URL` host contains | Database is in | Use |
+|---|---|---|
+| `ap-south-1` | Mumbai | `REGION=asia-south1` |
+| `ap-southeast-2` | **Sydney** | `REGION=australia-southeast1` (the default) |
+| `ap-southeast-1` | Singapore | `REGION=asia-southeast1` |
+
+As of December 2026 the live database is on `aws-0-ap-southeast-2`, which is
+Sydney (`Cloud_Platform_Comparison.pdf` labels it Mumbai by mistake), so
+the script defaults to `australia-southeast1`. If the Supabase project
+moves to Mumbai later, redeploy with `REGION=asia-south1`. The API gets a
+new address then, so the websites and APKs need rebuilding (a custom
+domain avoids that).
+
+To use another region, set it once per Cloud Shell session:
+
+```bash
+export REGION=asia-south1
+```
+
+## 2. Get the code and the settings into Cloud Shell
+
+```bash
+git clone https://github.com/Mrityun-G/GigEzee.git && cd GigEzee
+```
+
+Then create two files, which are never committed:
+
+- `backend/.env`: the backend settings, the same names and values as on
+  Render (see `backend/.env.example`). Set `ALLOWED_ORIGINS` to the new
+  site addresses (step 6) as well as any you still use. Cloud Shell's
+  editor (**Open Editor**) is the easiest way to paste them.
+  `FIREBASE_SERVICE_ACCOUNT` can be the key's JSON or a path to the key
+  file next to `.env`. Neither file is uploaded to Cloud Build or put in
+  the image: `backend/.gcloudignore` and `backend/.dockerignore` leave out
+  `.env*` and every `.json` file in `backend/`.
+- `.env.production`: the `VITE_` values for the websites (see
+  `.env.example`). `VITE_BACKEND_URL` is the API address that step 4
+  prints, so fill it in after step 4.
+
+## 3. One-time setup, then secrets
+
+```bash
+bash deploy/gcp/deploy.sh setup     # turns on the APIs, image repo, service accounts
+bash deploy/gcp/deploy.sh secrets   # backend/.env -> Secret Manager
+```
+
+`secrets` stores database URLs, keys and passwords in Secret Manager and
+gives only the API's service account access to them. Everything else
+becomes a plain environment variable. `GIGEZEE_BACKUP_KEY` goes only to
+the backup job, never to the API. Run `secrets` again whenever
+`backend/.env` changes, then `backend` to pick the change up.
+
+## 4. Deploy the API
+
+```bash
+bash deploy/gcp/deploy.sh backend
+```
+
+This builds `backend/Dockerfile` with Cloud Build and deploys it with:
+
+- **1 instance, always on, CPU always allocated.** The escalation sweeper
+  is a background thread, and rate limits and the security-event queue
+  live in memory. More instances would repeat sweeps and multiply the
+  rate limits, so keep `--max-instances 1` until those move to Cloud
+  Scheduler and Redis (`Cloud_Platform_Comparison.pdf`, "Multi-Instance
+  Correctness").
+- `GIGEZEE_ENV=production`, so the API refuses to start with essential
+  settings missing and hides `/docs`.
+
+It prints the API address (`https://gigezee-api-….run.app`) and checks
+`/health/ready`. If it fails, read the logs:
+
+```bash
+gcloud run services logs read gigezee-api --region $REGION --project gigezee-518310
+```
+
+### Upload size
+
+Cloud Run rejects any request over **32 MiB**. The arrival/completion
+evidence video and admin evidence uploads allow 40 MB, so videos between
+32 and 40 MB will fail with 413 until those uploads go straight to
+storage from the app. Everything else is 8 MB or less.
+
+## 5. Daily database backup
+
+```bash
+bash deploy/gcp/deploy.sh backup
+gcloud run jobs execute gigezee-backup --region $REGION --project gigezee-518310 --wait
+```
+
+The step refuses to run until `GIGEZEE_BACKUP_KEY` is set in
+`backend/.env`, so backups are always encrypted. Make a key with
+`cd backend && python scripts/backup_crypto.py --new-key` and keep a copy
+offline: without it no backup can be restored. Run `secrets` again after
+adding it.
+
+The job runs `scripts/backup_database.py --format sql` at 03:00 India
+time, writing to the bucket `gigezee-518310-gigezee-backups` (mounted at
+`/data`) and keeping 14. The image includes `pg_dump` 17. `pg_dump` needs
+the **session** pooler (port 5432) or the direct connection; the
+transaction pooler (port 6543) doesn't work for it. Restore one backup
+into a scratch database once to prove it works.
+
+## 6. Deploy the websites
+
+Put the API address from step 4 into `VITE_BACKEND_URL` in
+`.env.production`, then:
+
+```bash
+npx -y firebase-tools@14 login --no-localhost   # once per Cloud Shell
+bash deploy/gcp/deploy.sh frontend
+```
+
+This builds both sites and deploys them:
+
+- Customer and partner app: `https://gigezee-518310.web.app` (and
+  `/partner`, `/admin`)
+- Admin portal: `https://gigezee-518310-admin.web.app`
+
+`firebase.json` carries the same rewrites and security headers as the
+two `vercel.json` files. Then:
+
+1. Add both addresses to `ALLOWED_ORIGINS` in `backend/.env`, and run
+   `secrets` and `backend` again.
+2. In the Firebase console of the project the apps **sign in with**:
+   **Authentication → Settings → Authorized domains**, add both
+   `web.app` addresses.
+3. Optional: set `VITE_ADMIN_PORTAL_URL=https://gigezee-518310-admin.web.app`
+   in `.env.production` and run `frontend` again, so `/admin` on the
+   customer site forwards to the portal.
+4. Custom domains go in **Firebase console → Hosting → Add custom domain**.
+
+If the apps sign in with a different Firebase project from
+`gigezee-518310`, that's fine: hosting and sign-in don't have to share a
+project. Keep deploying the database and storage rules to the sign-in
+project as `GO-LIVE.md` describes.
+
+## 7. Switch over
+
+Do these only once the new API and sites work:
+
+1. **Razorpay** dashboard → Settings → Webhooks: change the URL to
+   `https://<API address>/payments/webhook`.
+2. **Twilio**: point the IVR number's voice webhook at the new API, and
+   set `GIGEZEE_IVR_PUBLIC_URL` to the API address.
+3. **Android apps**: the APKs read `VITE_BACKEND_URL` from
+   `.env.production` at build time, so rebuild and republish them
+   (`npm run apk`). Old installs keep calling Render until they update,
+   so leave Render running until they have.
+4. Then turn off the Render service and the Vercel projects.
+
+## Troubleshooting
+
+- **Cloud Build "permission denied" pushing the image**: newer projects
+  build with the Compute Engine default service account, which may lack
+  access. Grant it **Artifact Registry Writer** and **Logs Writer** in
+  IAM, or follow the link in the error.
+- **"won't start in production with missing essential settings"**: the
+  log lists the missing names. Add them to `backend/.env`, then run
+  `secrets` and `backend`.
+- **Browser says CORS error**: the site's address is missing from
+  `ALLOWED_ORIGINS`.
+- **Rate limits hit by everyone at once**: the limits key on the address
+  in `X-Forwarded-For` picked by `GIGEZEE_TRUSTED_PROXY_HOPS` (default 1).
+  After the first deploy, check in the logs that different callers show
+  different addresses, and adjust the setting if they don't.

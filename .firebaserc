@@ -1,0 +1,10 @@
+{
+  "targets": {
+    "gigezee-518310": {
+      "hosting": {
+        "app": ["gigezee-518310"],
+        "admin": ["gigezee-518310-admin"]
+      }
+    }
+  }
+}

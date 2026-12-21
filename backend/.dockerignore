@@ -1,0 +1,16 @@
+# Keep secrets, local data and test tooling out of the image
+.env
+.env.*
+!.env.example
+env/
+.venv/
+__pycache__/
+*.py[cod]
+db_backups/
+# Any JSON: the backend ships none, and a service account key downloaded
+# from the console is named <project>-<keyid>.json
+*.json
+tests/
+.pytest_cache/
+*.pem
+*.key
