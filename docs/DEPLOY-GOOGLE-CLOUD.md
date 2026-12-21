@@ -29,19 +29,21 @@ names the database's region:
 
 | `DATABASE_URL` host contains | Database is in | Use |
 |---|---|---|
-| `ap-south-1` | Mumbai | `REGION=asia-south1` (the default) |
-| `ap-southeast-2` | **Sydney** | `REGION=australia-southeast1` |
+| `ap-south-1` | Mumbai | `REGION=asia-south1` |
+| `ap-southeast-2` | **Sydney** | `REGION=australia-southeast1` (the default) |
 | `ap-southeast-1` | Singapore | `REGION=asia-southeast1` |
 
 As of December 2026 the live database is on `aws-0-ap-southeast-2`, which is
-Sydney (`Cloud_Platform_Comparison.pdf` labels it Mumbai by mistake). Either
-run the API in `australia-southeast1`, or move the Supabase project to
-Mumbai first and then use `asia-south1`.
+Sydney (`Cloud_Platform_Comparison.pdf` labels it Mumbai by mistake), so
+the script defaults to `australia-southeast1`. If the Supabase project
+moves to Mumbai later, redeploy with `REGION=asia-south1`. The API gets a
+new address then, so the websites and APKs need rebuilding (a custom
+domain avoids that).
 
-Set it once per Cloud Shell session:
+To use another region, set it once per Cloud Shell session:
 
 ```bash
-export REGION=asia-south1   # or australia-southeast1, see above
+export REGION=asia-south1
 ```
 
 ## 2. Get the code and the settings into Cloud Shell

@@ -11,15 +11,16 @@
 #
 # Settings (environment variables, defaults shown):
 #   PROJECT_ID=gigezee-518310
-#   REGION=asia-south1         Mumbai. Put the API where the database is;
-#                              see "Pick the region" in the guide.
+#   REGION=australia-southeast1  Sydney, next to the Supabase database.
+#                                Switch to asia-south1 (Mumbai) once the
+#                                database moves; see "Pick the region".
 #   ENV_FILE=backend/.env      the backend settings, same names as on Render
 #   SERVICE=gigezee-api
 
 set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:-gigezee-518310}"
-REGION="${REGION:-asia-south1}"
+REGION="${REGION:-australia-southeast1}"
 ENV_FILE="${ENV_FILE:-backend/.env}"
 SERVICE="${SERVICE:-gigezee-api}"
 
