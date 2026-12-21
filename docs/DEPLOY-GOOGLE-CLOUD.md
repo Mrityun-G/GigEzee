@@ -60,9 +60,8 @@ Then create two files, which are never committed:
   editor (**Open Editor**) is the easiest way to paste them.
   `FIREBASE_SERVICE_ACCOUNT` can be the key's JSON or a path to the key
   file next to `.env`. Neither file is uploaded to Cloud Build or put in
-  the image (`backend/.gcloudignore`, `backend/.dockerignore`); keep any
-  key file's name matching `*service-account*.json` or
-  `*firebase-adminsdk*.json` so those rules catch it.
+  the image: `backend/.gcloudignore` and `backend/.dockerignore` leave out
+  `.env*` and every `.json` file in `backend/`.
 - `.env.production`: the `VITE_` values for the websites (see
   `.env.example`). `VITE_BACKEND_URL` is the API address that step 4
   prints, so fill it in after step 4.

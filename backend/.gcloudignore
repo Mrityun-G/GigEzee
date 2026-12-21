@@ -10,8 +10,9 @@ env/
 __pycache__/
 *.py[cod]
 db_backups/
-*service-account*.json
-*firebase-adminsdk*.json
+# Any JSON: the backend ships none, and a service account key downloaded
+# from the console is named <project>-<keyid>.json
+*.json
 *.pem
 *.key
 tests/
