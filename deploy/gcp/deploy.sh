@@ -220,10 +220,12 @@ backup() {
 
 # --------------------------------------------------------------------------
 firebase_enabled() {  # is this Google Cloud project also a Firebase project?
-  curl -fsS -o /dev/null \
-    -H "Authorization: Bearer $(gcloud auth print-access-token)" \
-    -H "x-goog-user-project: ${PROJECT_ID}" \
-    "https://firebase.googleapis.com/v1beta1/projects/${PROJECT_ID}" 2>/dev/null
+  # The token goes in on stdin (-H @-), never on curl's command line,
+  # where other processes could read it
+  printf 'Authorization: Bearer %s\n' "$(gcloud auth print-access-token)" \
+    | curl -fsS -o /dev/null -H @- \
+        -H "x-goog-user-project: ${PROJECT_ID}" \
+        "https://firebase.googleapis.com/v1beta1/projects/${PROJECT_ID}" 2>/dev/null
 }
 
 ensure_firebase() {  # needs fb, set by frontend
