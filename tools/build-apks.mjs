@@ -2,8 +2,9 @@
 // partner app. The partner build sets VITE_PORTAL=partner, which is what
 // /partner does on the web (see PORTAL in src/context/AppContext.jsx).
 //
-//   npm run apk                                  (backend on this laptop)
-//   BACKEND=https://your-api.onrender.com npm run apk
+//   npm run apk                       (the API in .env.production's VITE_BACKEND_URL)
+//   BACKEND=http://192.168.1.5:8001 npm run apk     (any other API)
+//   BACKEND=local npm run apk         (the backend on this laptop, same Wi-Fi)
 //
 // They land in apks/ as gigezee-member.apk and gigezee-partner.apk.
 import { spawnSync } from 'node:child_process';
@@ -27,7 +28,22 @@ const lanIp = () => {
   return '127.0.0.1';
 };
 
-const backend = process.env.BACKEND || `http://${lanIp()}:8001`;
+// VITE_BACKEND_URL from .env.production: the deployed API the released
+// apps must talk to (the Google Cloud Run API since December 2026)
+const productionBackend = () => {
+  try {
+    const line = readFileSync(join(root, '.env.production'), 'utf8')
+      .split(/\r?\n/)
+      .find((l) => /^\s*VITE_BACKEND_URL\s*=/.test(l));
+    return line ? line.split('=').slice(1).join('=').trim().replace(/^["']|["']$/g, '') : '';
+  } catch {
+    return '';
+  }
+};
+
+const backend = process.env.BACKEND === 'local'
+  ? `http://${lanIp()}:8001`
+  : process.env.BACKEND || productionBackend() || `http://${lanIp()}:8001`;
 
 const run = (command, args, env) => {
   const result = spawnSync(command, args, {
@@ -53,7 +69,9 @@ const originalStrings = readFileSync(strings, 'utf8');
 mkdirSync(outDir, { recursive: true });
 
 console.log(`\nBoth apps will talk to: ${backend}`);
-console.log('A phone can only reach that while it is on the same Wi-Fi.\n');
+if (backend.startsWith('http://')) {
+  console.log('A phone can only reach that while it is on the same Wi-Fi.\n');
+}
 
 try {
   for (const app of APPS) {
@@ -74,7 +92,8 @@ try {
     });
 
     run('npx', ['cap', 'sync', 'android']);
-    run(join(root, 'android/gradlew.bat'), ['-p', 'android', 'assembleDebug']);
+    const gradlew = process.platform === 'win32' ? 'android/gradlew.bat' : 'android/gradlew';
+    run(join(root, gradlew), ['-p', 'android', 'assembleDebug']);
 
     copyFileSync(builtApk, join(outDir, app.file));
     console.log(`BUILT ${app.file}`);
