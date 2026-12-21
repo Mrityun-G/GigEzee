@@ -180,7 +180,12 @@ Do these only once the new API and sites work:
 
 ## Troubleshooting
 
-- **Cloud Build "does not have storage.objects.get access"** naming
+- **`hosting:sites:create` fails with 404 "Requested entity was not
+  found"**: Firebase isn't turned on for the project. The `frontend` step
+  now tries to add it and, if it can't, says how: in the Firebase console,
+  **Create a project**, pick the existing `gigezee-518310` project, accept
+  the terms, then run `frontend` again.
+- **Cloud Build "does not have storage.objects.get access" naming
   `…-compute@developer.gserviceaccount.com`: that's a script from before
   builds had their own account. Pull the latest code, run `setup` again,
   then `backend`. Builds now run as `gigezee-build`, which `setup` gives
