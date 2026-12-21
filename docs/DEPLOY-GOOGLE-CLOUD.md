@@ -170,12 +170,22 @@ Do these only once the new API and sites work:
 
 1. **Razorpay** dashboard → Settings → Webhooks: change the URL to
    `https://<API address>/payments/webhook`.
-2. **Twilio**: point the IVR number's voice webhook at the new API, and
-   set `GIGEZEE_IVR_PUBLIC_URL` to the API address.
+2. **Twilio IVR**:
+   - In `backend/.env`, set `GIGEZEE_IVR_PUBLIC_URL=https://<API address>`
+     (no trailing slash; Twilio signatures are checked against this
+     address), then run `bash deploy/gcp/deploy.sh secrets` and
+     `bash deploy/gcp/deploy.sh backend`.
+   - Twilio console → Phone Numbers → Manage → Active numbers → the IVR
+     number → Voice Configuration → "A call comes in": Webhook,
+     `https://<API address>/ivr/twilio`, HTTP POST → Save.
 3. **Android apps**: the APKs read `VITE_BACKEND_URL` from
-   `.env.production` at build time, so rebuild and republish them
-   (`npm run apk`). Old installs keep calling Render until they update,
-   so leave Render running until they have.
+   `.env.production` at build time. Set it to `https://<API address>`
+   and run `npm run apk` on a machine with the Android SDK
+   (`BACKEND=https://... npm run apk` overrides it for one build). The
+   Cloud Run host is already allowed in
+   `android/app/src/main/res/xml/network_security_config.xml`. Old
+   installs keep calling Render until they update, so leave Render
+   running until they have.
 4. Then turn off the Render service and the Vercel projects.
 
 ## Troubleshooting
