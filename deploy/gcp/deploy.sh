@@ -28,6 +28,8 @@ AR_REPO="gigezee"
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/api"
 API_SA="gigezee-api@${PROJECT_ID}.iam.gserviceaccount.com"
 BACKUP_SA="gigezee-backup@${PROJECT_ID}.iam.gserviceaccount.com"
+BUILD_SA="gigezee-build@${PROJECT_ID}.iam.gserviceaccount.com"
+BUILD_BUCKET="${PROJECT_ID}-gigezee-build"
 BACKUP_JOB="gigezee-backup"
 BACKUP_BUCKET="${PROJECT_ID}-gigezee-backups"
 ADMIN_SITE="${PROJECT_ID}-admin"
@@ -36,6 +38,8 @@ trap 'rm -rf "$WORK"' EXIT
 
 gc() { gcloud --project "$PROJECT_ID" --quiet "$@"; }
 say() { printf '\n==> %s\n' "$*"; }
+# A service account just created can take a few seconds to be grantable
+retry() { local i; for i in 1 2 3 4 5 6; do "$@" && return 0; sleep 5; done; return 1; }
 secret_name() { echo "gigezee-$(echo "$1" | tr 'A-Z_' 'a-z-')"; }
 
 [ -f backend/Dockerfile ] || { echo "Run this from the repository root."; exit 1; }
@@ -63,6 +67,25 @@ setup() {
     || gc iam service-accounts create gigezee-api --display-name "GigEzee API (Cloud Run)"
   gc iam service-accounts describe "$BACKUP_SA" >/dev/null 2>&1 \
     || gc iam service-accounts create gigezee-backup --display-name "GigEzee database backups"
+  gc iam service-accounts describe "$BUILD_SA" >/dev/null 2>&1 \
+    || gc iam service-accounts create gigezee-build --display-name "GigEzee image builds"
+
+  # Builds run as gigezee-build, not the Compute Engine default account,
+  # which new projects no longer give any access. It gets only what a build
+  # needs: read the uploaded source, push images, write logs.
+  say "Build permissions"
+  gc storage buckets describe "gs://${BUILD_BUCKET}" >/dev/null 2>&1 \
+    || gc storage buckets create "gs://${BUILD_BUCKET}" --location "$REGION" \
+         --uniform-bucket-level-access --public-access-prevention
+  # Uploaded source is only needed while a build runs
+  printf '{"rule":[{"action":{"type":"Delete"},"condition":{"age":7}}]}' > "$WORK/lifecycle.json"
+  gc storage buckets update "gs://${BUILD_BUCKET}" --lifecycle-file "$WORK/lifecycle.json" >/dev/null
+  retry gc storage buckets add-iam-policy-binding "gs://${BUILD_BUCKET}" \
+    --member "serviceAccount:$BUILD_SA" --role roles/storage.objectViewer >/dev/null
+  retry gc artifacts repositories add-iam-policy-binding "$AR_REPO" --location "$REGION" \
+    --member "serviceAccount:$BUILD_SA" --role roles/artifactregistry.writer >/dev/null
+  retry gc projects add-iam-policy-binding "$PROJECT_ID" \
+    --member "serviceAccount:$BUILD_SA" --role roles/logging.logWriter --condition None >/dev/null
 }
 
 # --------------------------------------------------------------------------
@@ -110,7 +133,11 @@ backend() {
   local tag; tag="$(git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d%H%M%S)"
 
   say "Building ${IMAGE}:${tag} with Cloud Build"
-  gc builds submit backend --region "$REGION" --tag "${IMAGE}:${tag}"
+  gc builds submit backend --region "$REGION" \
+    --config deploy/gcp/cloudbuild.yaml \
+    --substitutions "_IMAGE=${IMAGE}:${tag}" \
+    --service-account "projects/${PROJECT_ID}/serviceAccounts/${BUILD_SA}" \
+    --gcs-source-staging-dir "gs://${BUILD_BUCKET}/source"
 
   say "Deploying ${SERVICE} to Cloud Run (${REGION})"
   # One instance, CPU always on: the escalation sweeper is a background

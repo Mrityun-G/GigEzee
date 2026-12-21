@@ -69,7 +69,7 @@ Then create two files, which are never committed:
 ## 3. One-time setup, then secrets
 
 ```bash
-bash deploy/gcp/deploy.sh setup     # turns on the APIs, image repo, service accounts
+bash deploy/gcp/deploy.sh setup     # turns on the APIs, image repo, service accounts, build permissions
 bash deploy/gcp/deploy.sh secrets   # backend/.env -> Secret Manager
 ```
 
@@ -180,10 +180,15 @@ Do these only once the new API and sites work:
 
 ## Troubleshooting
 
-- **Cloud Build "permission denied" pushing the image**: newer projects
-  build with the Compute Engine default service account, which may lack
-  access. Grant it **Artifact Registry Writer** and **Logs Writer** in
-  IAM, or follow the link in the error.
+- **Cloud Build "does not have storage.objects.get access"** naming
+  `…-compute@developer.gserviceaccount.com`: that's a script from before
+  builds had their own account. Pull the latest code, run `setup` again,
+  then `backend`. Builds now run as `gigezee-build`, which `setup` gives
+  only what a build needs: read the uploaded source in the
+  `gigezee-518310-gigezee-build` bucket (deleted after 7 days), push to the
+  `gigezee` image repository and write logs. If you granted the Compute
+  Engine default service account roles by hand to get past the error, you
+  can remove them again under **IAM**.
 - **"won't start in production with missing essential settings"**: the
   log lists the missing names. Add them to `backend/.env`, then run
   `secrets` and `backend`.

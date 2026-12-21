@@ -1,0 +1,11 @@
+# Builds the API image (deploy/gcp/deploy.sh backend). It runs as the
+# gigezee-build service account, which may only read the uploaded source,
+# push to the gigezee image repository and write logs. A build with its own
+# service account has to send its logs to Cloud Logging only.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "${_IMAGE}", "."]
+images:
+  - "${_IMAGE}"
+options:
+  logging: CLOUD_LOGGING_ONLY
