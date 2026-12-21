@@ -11,3 +11,5 @@ db_backups/
 *firebase-adminsdk*.json
 tests/
 .pytest_cache/
+*.pem
+*.key

@@ -1,0 +1,18 @@
+# What `gcloud builds submit backend` must NOT upload to Cloud Build.
+# Without this file gcloud uploads the whole folder, including backend/.env
+# and any service account key next to it. Mirrors .dockerignore.
+.gcloudignore
+.env
+.env.*
+!.env.example
+env/
+.venv/
+__pycache__/
+*.py[cod]
+db_backups/
+*service-account*.json
+*firebase-adminsdk*.json
+*.pem
+*.key
+tests/
+.pytest_cache/

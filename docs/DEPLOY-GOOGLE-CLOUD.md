@@ -59,7 +59,10 @@ Then create two files, which are never committed:
   site addresses (step 6) as well as any you still use. Cloud Shell's
   editor (**Open Editor**) is the easiest way to paste them.
   `FIREBASE_SERVICE_ACCOUNT` can be the key's JSON or a path to the key
-  file next to `.env`.
+  file next to `.env`. Neither file is uploaded to Cloud Build or put in
+  the image (`backend/.gcloudignore`, `backend/.dockerignore`); keep any
+  key file's name matching `*service-account*.json` or
+  `*firebase-adminsdk*.json` so those rules catch it.
 - `.env.production`: the `VITE_` values for the websites (see
   `.env.example`). `VITE_BACKEND_URL` is the API address that step 4
   prints, so fill it in after step 4.
