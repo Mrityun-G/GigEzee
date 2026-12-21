@@ -55,7 +55,7 @@ setup() {
   gc services enable run.googleapis.com cloudbuild.googleapis.com \
     artifactregistry.googleapis.com secretmanager.googleapis.com \
     cloudscheduler.googleapis.com storage.googleapis.com \
-    firebasehosting.googleapis.com
+    firebase.googleapis.com firebasehosting.googleapis.com
 
   say "Image repository ${AR_REPO} in ${REGION}"
   gc artifacts repositories describe "$AR_REPO" --location "$REGION" >/dev/null 2>&1 \
@@ -219,6 +219,40 @@ backup() {
 }
 
 # --------------------------------------------------------------------------
+firebase_enabled() {  # is this Google Cloud project also a Firebase project?
+  # The token goes in on stdin (-H @-), never on curl's command line,
+  # where other processes could read it
+  printf 'Authorization: Bearer %s\n' "$(gcloud auth print-access-token)" \
+    | curl -fsS -o /dev/null -H @- \
+        -H "x-goog-user-project: ${PROJECT_ID}" \
+        "https://firebase.googleapis.com/v1beta1/projects/${PROJECT_ID}" 2>/dev/null
+}
+
+ensure_firebase() {  # needs fb, set by frontend
+  firebase_enabled && return 0
+
+  say "Adding Firebase to ${PROJECT_ID} (Hosting needs it)"
+  gc services enable firebase.googleapis.com firebasehosting.googleapis.com
+  "${fb[@]}" projects:addfirebase "$PROJECT_ID" || true
+
+  local i
+  for i in 1 2 3 4 5 6; do firebase_enabled && return 0; sleep 5; done
+
+  cat <<MSG
+
+Firebase isn't turned on for ${PROJECT_ID} yet, so Hosting can't create sites.
+Turn it on once, by hand:
+  1. Open https://console.firebase.google.com/ and click "Create a project"
+     (or "Add project").
+  2. Pick the existing Google Cloud project "${PROJECT_ID}" instead of
+     typing a new name, accept the terms, and finish.
+  3. Run this step again: bash deploy/gcp/deploy.sh frontend
+
+This doesn't touch the Firebase project the apps sign in with.
+MSG
+  exit 1
+}
+
 frontend() {
   [ -f .env.production ] || { echo "No .env.production. Copy .env.example to it and fill in the VITE_ values; VITE_BACKEND_URL is the API address from the backend step."; exit 1; }
 
@@ -236,7 +270,7 @@ frontend() {
   VITE_ADMIN_PORTAL_URL= npm run build:admin
 
   say "Firebase Hosting sites"
-  "${fb[@]}" projects:addfirebase "$PROJECT_ID" >/dev/null 2>&1 || true
+  ensure_firebase
   "${fb[@]}" hosting:sites:get "$ADMIN_SITE" --project "$PROJECT_ID" >/dev/null 2>&1 \
     || "${fb[@]}" hosting:sites:create "$ADMIN_SITE" --project "$PROJECT_ID"
   "${fb[@]}" target:apply hosting app "$PROJECT_ID" --project "$PROJECT_ID" >/dev/null
