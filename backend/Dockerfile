@@ -37,7 +37,10 @@ USER gigezee
 # One process on purpose: the escalation sweeper, the rate limits and the
 # security-event queue live in memory, so more workers (or more Cloud Run
 # instances) would repeat sweeps and multiply the rate limits.
-# Cloud Run sets $PORT and sits in front as the only proxy.
+# Cloud Run sets $PORT. Uvicorn is left to trust no proxy: the app reads
+# X-Forwarded-For itself, counting GIGEZEE_TRUSTED_PROXY_HOPS from the
+# right (app/rate_limit.py), and X-Forwarded-Proto (app/request_guard.py).
+# Trusting every proxy here would make request.client the caller-chosen
+# first X-Forwarded-For entry.
 CMD exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT}" \
-    --proxy-headers --forwarded-allow-ips="*" \
     --timeout-graceful-shutdown 20
