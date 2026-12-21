@@ -1,0 +1,13 @@
+# Keep secrets, local data and test tooling out of the image
+.env
+.env.*
+!.env.example
+env/
+.venv/
+__pycache__/
+*.py[cod]
+db_backups/
+*service-account*.json
+*firebase-adminsdk*.json
+tests/
+.pytest_cache/
