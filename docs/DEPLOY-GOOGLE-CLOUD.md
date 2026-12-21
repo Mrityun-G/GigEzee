@@ -118,6 +118,12 @@ bash deploy/gcp/deploy.sh backup
 gcloud run jobs execute gigezee-backup --region $REGION --project gigezee-518310 --wait
 ```
 
+The step refuses to run until `GIGEZEE_BACKUP_KEY` is set in
+`backend/.env`, so backups are always encrypted. Make a key with
+`cd backend && python scripts/backup_crypto.py --new-key` and keep a copy
+offline: without it no backup can be restored. Run `secrets` again after
+adding it.
+
 The job runs `scripts/backup_database.py --format sql` at 03:00 India
 time, writing to the bucket `gigezee-518310-gigezee-backups` (mounted at
 `/data`) and keeping 14. The image includes `pg_dump` 17. `pg_dump` needs

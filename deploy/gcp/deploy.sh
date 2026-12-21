@@ -148,9 +148,16 @@ backup() {
   gc storage buckets add-iam-policy-binding "gs://${BACKUP_BUCKET}" \
     --member "serviceAccount:$BACKUP_SA" --role roles/storage.objectAdmin >/dev/null
 
+  # Backups hold every customer's personal data and ID documents: never
+  # write them to the bucket unencrypted
+  if [ ! -e "$WORK/env/backup/GIGEZEE_BACKUP_KEY" ]; then
+    echo "Set GIGEZEE_BACKUP_KEY in $ENV_FILE first (make one with:"
+    echo "  cd backend && python scripts/backup_crypto.py --new-key"
+    echo "and keep a copy offline), then run the secrets step and this one again."
+    exit 1
+  fi
   local secrets_list="DATABASE_URL=$(secret_name DATABASE_URL):latest"
-  [ -e "$WORK/env/backup/GIGEZEE_BACKUP_KEY" ] \
-    && secrets_list+=",GIGEZEE_BACKUP_KEY=$(secret_name GIGEZEE_BACKUP_KEY):latest"
+  secrets_list+=",GIGEZEE_BACKUP_KEY=$(secret_name GIGEZEE_BACKUP_KEY):latest"
 
   say "Cloud Run job ${BACKUP_JOB}"
   # The bucket is mounted at /data, so the script's own --keep rotation works
