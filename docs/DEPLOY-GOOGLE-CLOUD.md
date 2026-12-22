@@ -183,7 +183,9 @@ Do these only once the new API and sites work:
 3. **Android apps**: the APKs read `VITE_BACKEND_URL` from
    `.env.production` at build time. Set it to `https://<API address>`
    and run `npm run apk` on a machine with the Android SDK
-   (`BACKEND=https://... npm run apk` overrides it for one build). The
+   (`BACKEND=https://... npm run apk` overrides it for one build). For
+   crash reports, first add `google-services.json`
+   ([ANDROID-CRASH-REPORTS.md](ANDROID-CRASH-REPORTS.md)). The
    Cloud Run host is already allowed in
    `android/app/src/main/res/xml/network_security_config.xml`. Old
    installs keep calling Render until they update, so leave Render

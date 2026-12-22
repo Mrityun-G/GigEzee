@@ -37,6 +37,10 @@ backend/db_backups/
 apks/
 android/local.properties
 
+# Firebase settings for the Android apps, downloaded from the console
+# (docs/ANDROID-CRASH-REPORTS.md). This repo is public.
+android/app/google-services.json
+
 # Admin portal build output
 admin-portal/dist/
 # Firebase emulator logs (npm run test:rules)
