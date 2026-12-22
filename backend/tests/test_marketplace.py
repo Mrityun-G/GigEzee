@@ -1092,5 +1092,259 @@ check("'approve all' leaves removed files alone",
       r.status_code == 200 and r.json()["evidence_status"] == "APPROVED" and removed_statuses == {"PENDING_REVIEW"},
       (r.text[:200], removed_statuses))
 
+# =========================================================
+# Files on Google Cloud Storage, and moving them there
+# =========================================================
+from google.api_core.exceptions import NotFound, PreconditionFailed, ServiceUnavailable
+from app import google_storage
+from app.models.evidence import EvidenceBlob
+from scripts import move_files
+
+GCS, TAGS = {}, {}
+GCS_DOWN = {"on": False}
+PHOTOS, EVIDENCE = "test-photos", "test-evidence"
+
+
+class FakeBlob:
+    """The parts of google.cloud.storage's Blob the app uses."""
+    cache_control = None
+    generation = 1
+
+    def __init__(self, bucket, path):
+        self.key, self.client = (bucket, path), FakeGoogle
+
+    def upload_from_string(self, data, content_type, if_generation_match, checksum, timeout):
+        if GCS_DOWN["on"]:
+            raise ServiceUnavailable("down")
+        if self.key in GCS and if_generation_match == 0:
+            raise PreconditionFailed("exists")
+        GCS[self.key] = (data, content_type)
+
+    @property
+    def metadata(self):
+        return {"upload-id": TAGS.get(self.key)}
+
+    def download_as_bytes(self, timeout, end=None, if_generation_match=None):
+        if self.key not in GCS:
+            raise NotFound("missing")
+        return GCS[self.key][0][:None if end is None else end + 1]
+
+    def delete(self, timeout, if_generation_match=None):
+        if GCS_DOWN["on"]:
+            raise ServiceUnavailable("down")
+        if GCS.pop(self.key, None) is None:
+            raise NotFound("missing")
+
+    def generate_signed_url(self, version, expiration, method, headers=None):
+        return f"https://signed.test/{self.key[0]}/{self.key[1]}?m={method}&s={int(expiration.total_seconds())}"
+
+
+class FakeGoogle:
+    class _credentials:
+        sign_bytes = None
+
+    def bucket(self, name):
+        return type("Bucket", (), {
+            "blob": staticmethod(lambda path: FakeBlob(name, path)),
+            "get_blob": staticmethod(lambda path, timeout: FakeBlob(name, path) if (name, path) in GCS else None)})
+
+
+google_storage._state["client"] = FakeGoogle()
+google_storage.NO_LIVE_SERVICES = False
+BIG = "/evidence/upload-link"
+
+
+def row_of(evidence_id):
+    with TestSession() as s:
+        return s.get(ServiceEvidence, uuid.UUID(str(evidence_id)))
+
+
+G = "gcs-order"
+sync(G, "PENDING", 1, "cust-uid")
+as_user("cust-uid")
+r = client.post(f"/jobs/{G}{BIG}", json={"stage": "BEFORE", "content_type": "video/mp4", "size": 35_000_000})
+check("without Google storage a big video goes through the API as before", r.json() == {"direct": False}, r.text)
+
+IN_DATABASE = upload(G, "BEFORE", "PROBLEM").json()["evidence"]["id"]
+google_storage.PHOTOS_BUCKET, google_storage.EVIDENCE_BUCKET = PHOTOS, EVIDENCE
+
+r = upload(G, "BEFORE", "PROBLEM", PNG, "image/png")
+item = r.json()["evidence"]
+row = row_of(item["id"])
+check("new evidence is stored in the private Google bucket",
+      (row.storage_backend, row.bucket) == ("GOOGLE", EVIDENCE) and GCS[(EVIDENCE, row.storage_path)] == (PNG, "image/png"), r.text)
+check("...and shown through a five minute link", item["url"].startswith("https://signed.test/") and "s=300" in item["url"], item)
+urls = {i["id"]: i["url"] for i in client.get(f"/jobs/{G}/evidence").json()["items"]}
+check("files stored earlier still open from where they are", urls[IN_DATABASE].startswith("/evidence/"), urls)
+
+GCS_DOWN["on"] = True
+r = upload(G, "BEFORE", "PROBLEM")
+GCS_DOWN["on"] = False
+with TestSession() as s:
+    spare = s.get(EvidenceBlob, uuid.UUID(r.json()["evidence"]["id"]))
+check("with Google down the file is kept in the database",
+      r.status_code == 200 and row_of(r.json()["evidence"]["id"]).storage_backend == "DATABASE" and spare.data == JPEG, r.text)
+
+# ---- a video too big for Cloud Run ----
+r = client.post(f"/jobs/{G}{BIG}", json={"stage": "BEFORE", "content_type": "video/mp4", "size": 35_000_000})
+link = r.json()
+G_BOOKING = booking_of(G)[0].id
+HELD = (EVIDENCE, f"incoming/{G_BOOKING}/{CUST}")
+check("a big video gets a link to send it straight to Google",
+      link["direct"] and link["method"] == "PUT" and HELD[1] in link["url"]
+      and link["headers"] == {"Content-Type": "video/mp4", "x-goog-content-length-range": "0,41943040",
+                              "x-goog-meta-upload-id": link["upload_id"]}, r.text)
+again = client.post(f"/jobs/{G}{BIG}", json={"stage": "BEFORE", "content_type": "video/mp4", "size": 35_000_000}).json()
+check("asking again gives the same place, so uploads can't pile up",
+      again["url"] == link["url"] and again["upload_id"] != link["upload_id"], again)
+check("a video over 40 MB gets no link", client.post(
+    f"/jobs/{G}{BIG}", json={"stage": "BEFORE", "content_type": "video/mp4", "size": 41_943_041}).status_code == 400)
+check("only videos get a link", client.post(
+    f"/jobs/{G}{BIG}", json={"stage": "BEFORE", "content_type": "text/html", "size": 10}).status_code == 400)
+check("no link for a stage that isn't open", client.post(
+    f"/jobs/{G}{BIG}", json={"stage": "AFTER", "content_type": "video/mp4", "size": 10}).status_code == 403)
+as_user("stranger-uid")
+check("a stranger gets no link", client.post(
+    f"/jobs/{G}{BIG}", json={"stage": "BEFORE", "content_type": "video/mp4", "size": 10}).status_code in (403, 404))
+
+
+def claim(upload_id, **files):
+    return client.post(f"/jobs/{G}/evidence", data={"stage": "BEFORE", "category": "VIDEO_EXPLANATION",
+                                                    "upload_id": upload_id}, **files)
+
+
+as_user("cust-uid")
+check("a video that never arrived isn't added", claim(link["upload_id"]).status_code == 409)
+GCS[HELD], TAGS[HELD] = (MP4, "video/mp4"), again["upload_id"]
+check("an upload replaced by a later one can't be claimed", claim(link["upload_id"]).status_code == 409)
+TAGS[HELD] = link["upload_id"]
+sync(G, "ACCEPTED", 2, "partner-uid")
+as_user("partner-uid")
+check("another person on the job can't claim the upload", claim(link["upload_id"]).status_code in (403, 409))
+as_user("cust-uid")
+check("a made-up upload ID is refused", claim("../../other").status_code == 422)
+r = claim(link["upload_id"])
+row = row_of(r.json()["evidence"]["id"]) if r.status_code == 200 else None
+check("the arrived video becomes evidence, with its fingerprint",
+      row is not None and row.file_type == "VIDEO" and row.sha256 == evidence_store.sha256(MP4)
+      and GCS[(EVIDENCE, row.storage_path)][0] == MP4, r.text)
+check("...and the holding folder is emptied", HELD not in GCS)
+GCS[HELD] = (b"<html>not a video</html>", "video/mp4")
+check("something that isn't a video is refused by its bytes", claim(link["upload_id"]).status_code == 400)
+del GCS[HELD]
+r = client.post(f"/jobs/{G}/evidence", data={"stage": "BEFORE", "category": "PROBLEM"})
+check("no file and no upload ID is refused", r.status_code == 422, r.text)
+
+head = staff("support-uid", "support@gigezee.in")
+r = client.post(f"/admin/evidence/bookings/{G_BOOKING}/upload-link", json={"content_type": "video/webm", "size": 30_000_000}, headers=head)
+check("staff get an upload link too", r.status_code == 200 and r.json()["direct"], r.text)
+with TestSession() as s:
+    support_id = s.query(User.id).filter(User.firebase_uid == "support-uid").scalar()
+STAFF_HELD = (EVIDENCE, f"incoming/{G_BOOKING}/{support_id}")
+GCS[STAFF_HELD], TAGS[STAFF_HELD] = (MP4, "video/webm"), r.json()["upload_id"]
+r = client.post(f"/admin/evidence/bookings/{G_BOOKING}/upload", headers=head,
+                data={"notes": "Sent by email", "upload_id": r.json()["upload_id"]})
+check("...and add the video to the case", r.status_code == 200 and r.json()["storage"] == "GOOGLE", r.text)
+
+# ---- profile photo ----
+as_user("cust-uid")
+r = client.post("/users/me/avatar", files={"file": ("me.png", io.BytesIO(PNG), "image/png")})
+prefix = f"https://storage.googleapis.com/{PHOTOS}/"
+check("a new profile photo goes to the public Google bucket",
+      r.status_code == 200 and r.json()["avatar"].startswith(prefix)
+      and GCS[(PHOTOS, r.json()["avatar"][len(prefix):])] == (PNG, "image/png"), r.text)
+
+# ---- copying what is on Supabase ----
+SUPA = "https://proj.supabase.test"
+OLD = {}
+
+
+def fake_supabase(url, timeout, headers=None):
+    name = url.replace(f"{SUPA}/storage/v1/object/", "")
+    # Without the key, only the public bucket answers
+    data = OLD.get(name) if headers else OLD.get(name[7:]) if name.startswith("public/profile-photos/") else None
+    return type("R", (), {"status_code": 200 if data is not None else 400, "content": data, "text": "not_found"})
+
+
+move_files.SUPABASE_URL, move_files.SUPABASE_SERVICE_ROLE_KEY = SUPA, "key"
+move_files.requests = type("Requests", (), {"get": staticmethod(fake_supabase),
+                                            "RequestException": move_files.requests.RequestException})
+
+
+def on_supabase(data, stored=True, recorded=None, **fields):
+    with TestSession() as s:
+        path = f"{G_BOOKING}/before-service/{uuid.uuid4()}.jpg"
+        row = ServiceEvidence(
+            id=uuid.uuid4(), booking_id=G_BOOKING, customer_id=CUST, uploaded_by_user_id=CUST, uploader_role="CUSTOMER",
+            stage="BEFORE", category="PROBLEM", storage_backend="SUPABASE", bucket="gigezee-evidence", storage_path=path,
+            file_type="IMAGE", content_type="image/jpeg", size_bytes=len(data),
+            sha256=evidence_store.sha256(recorded or data), status="PENDING_REVIEW", created_at=now, **fields)
+        s.add(row)
+        s.commit()
+        if stored:
+            OLD[f"gigezee-evidence/{path}"] = data
+        return row.id
+
+
+def set_avatar(uid, value):
+    with TestSession() as s:
+        s.query(User).filter(User.firebase_uid == uid).update({"avatar": value})
+        s.commit()
+
+
+def avatar_of(uid):
+    with TestSession() as s:
+        return s.query(User.avatar).filter(User.firebase_uid == uid).scalar()
+
+
+def run_copy():
+    with TestSession() as s:
+        return move_files.copy(s)
+
+
+GOOD, PURGED = on_supabase(JPEG), on_supabase(JPEG, stored=False, purged_at=now)
+CHANGED, LOST = on_supabase(JPEG, recorded=PNG), on_supabase(JPEG, stored=False)
+PUBLIC = f"{SUPA}/storage/v1/object/public/profile-photos/"
+OLD["profile-photos/profiles/a%20b/me.png"], OLD["profile-photos/evil.png"] = PNG, b"<script>"
+set_avatar("cust2-uid", PUBLIC + "profiles/a%20b/me.png")
+set_avatar("stranger-uid", PUBLIC + "evil.png")
+SECRET = f"{G_BOOKING}/before-service/{uuid.uuid4()}.jpg"
+OLD[f"gigezee-evidence/{SECRET}"] = JPEG
+set_avatar("ops-uid", f"{SUPA}/storage/v1/object/public/gigezee-evidence/{SECRET}")
+set_avatar("finance-uid", PUBLIC + f"..%2Fgigezee-evidence/{SECRET}")
+set_avatar("viewer-uid", "https://lh3.googleusercontent.com/a/photo")
+
+check("the copy says when something couldn't be moved", run_copy() == 1)
+row = row_of(GOOD)
+check("a stored file is copied to Google and its row follows",
+      row.storage_backend == "GOOGLE" and row.bucket == EVIDENCE and GCS[(EVIDENCE, row.storage_path)][0] == JPEG)
+check("a file that isn't the one uploaded, or is missing, stays put",
+      {row_of(i).storage_backend for i in (CHANGED, LOST, PURGED)} == {"SUPABASE"})
+check("a profile photo is copied and its link follows",
+      avatar_of("cust2-uid") == prefix + "profiles/a%20b/me.png"
+      and GCS[(PHOTOS, "profiles/a b/me.png")] == (PNG, "image/png"), avatar_of("cust2-uid"))
+check("a page posing as a photo never reaches the public bucket",
+      avatar_of("stranger-uid") == PUBLIC + "evil.png" and (PHOTOS, "evil.png") not in GCS)
+check("a photo link that names private evidence never publishes it",
+      not [key for key in GCS if key[0] == PHOTOS and SECRET in key[1]] and SUPA in avatar_of("ops-uid"))
+check("a Google account photo is left alone", avatar_of("viewer-uid").startswith("https://lh3."))
+check("Supabase keeps its copies", len(OLD) == 5)
+
+# The run stopped after storing the file, before its row changed
+with TestSession() as s:
+    unfinished = s.get(ServiceEvidence, GOOD)
+    unfinished.storage_backend, unfinished.bucket = "SUPABASE", "gigezee-evidence"
+    s.query(ServiceEvidence).filter(ServiceEvidence.id.in_([CHANGED, LOST])).update({"purged_at": now})
+    s.commit()
+for uid in ("stranger-uid", "ops-uid", "finance-uid"):
+    set_avatar(uid, None)
+check("running it again finishes the job", run_copy() == 0 and row_of(GOOD).storage_backend == "GOOGLE")
+
+with TestSession() as s:
+    kept = s.get(ServiceEvidence, GOOD)
+    evidence_store.purge_file(s, kept)
+    evidence_store.purge_file(s, kept)
+    check("the retention purge deletes the Google file, and twice is fine", (EVIDENCE, kept.storage_path) not in GCS)
+
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

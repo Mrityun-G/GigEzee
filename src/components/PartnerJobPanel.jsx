@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { BACKEND_URL, authorizedFetch } from '../lib/authorizedFetch';
+import { attachEvidence } from '../lib/evidenceUpload';
 
 // The partner's side of a job whose codes are issued and checked by the
 // server (order.otpMode === 'server'):
@@ -420,7 +421,11 @@ const EvidenceUploader = ({ orderId, stage, count, onUploaded, onFinalPhoto, sho
     try {
       const [file, coords] = await Promise.all([shrinkPhoto(chosen), currentPosition()]);
       const form = new FormData();
-      form.append('file', file, file.name || 'evidence');
+      await attachEvidence(form, file, 'evidence', (details) =>
+        authorizedFetch(jobPath(orderId, 'evidence/upload-link'), {
+          method: 'POST',
+          body: JSON.stringify({ ...details, stage })
+        }));
       form.append('stage', stage);
       form.append('category', category);
       form.append('captured_at', String(chosen.lastModified || Date.now()));

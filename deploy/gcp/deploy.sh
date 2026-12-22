@@ -16,6 +16,10 @@
 #   bash deploy/gcp/deploy.sh retire-old   # remove the API and backup job left in the old region
 #   bash deploy/gcp/deploy.sh switch-back  # undo switch-db
 #
+# Moving photos and evidence files from Supabase to Cloud Storage, after
+# switch-db (docs/MOVE-FILES-TO-CLOUD-STORAGE.md):
+#   bash deploy/gcp/deploy.sh move-files   # new files go to Google, stored ones are copied; safe to repeat
+#
 # Settings (environment variables, defaults shown):
 #   PROJECT_ID=gigezee-518310
 #   REGION                     where the API runs. By default, next to the
@@ -61,6 +65,9 @@ ADMIN_SITE="${PROJECT_ID}-admin"
 MOVE_JOB="gigezee-move-db"
 SUPABASE_SECRET="gigezee-move-supabase-url"
 CLOUDSQL_SECRET="gigezee-move-cloudsql-url"
+FILES_JOB="gigezee-move-files"
+PHOTOS_BUCKET="${PROJECT_ID}-gigezee-photos"
+EVIDENCE_BUCKET="${PROJECT_ID}-gigezee-evidence"
 use_region() { REGION="$1"; IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/api"; }
 use_region "$REGION"
 WORK="$(mktemp -d)"
@@ -176,7 +183,10 @@ build_image() {  # sets TAG
 backend() {
   split_env
   build_image
+  deploy_api
+}
 
+deploy_api() {  # needs split_env and build_image first
   local sql=(); [ -z "$CONNECTION" ] || sql=(--set-cloudsql-instances "$CONNECTION")
   say "Deploying ${SERVICE} to Cloud Run (${REGION})"
   # One instance, CPU always on: the escalation sweeper is a background
@@ -411,12 +421,16 @@ move_job() {  # move_job trial|final|unfreeze; needs IMAGE and TAG
     --set-cloudsql-instances "$(db_connection_name)" \
     --cpu 1 --memory 2Gi --task-timeout 60m --max-retries 0 || return 1
 
+  run_job "$MOVE_JOB" "$DB_REGION"
+}
+
+run_job() {  # run_job NAME REGION: run it, show what it printed, pass on whether it worked
   local ok=0
-  gc run jobs execute "$MOVE_JOB" --region "$DB_REGION" --wait || ok=1
+  gc run jobs execute "$1" --region "$2" --wait || ok=1
 
   # Logs can take a moment to arrive
   sleep 10
-  local execution; execution="$(gc run jobs executions list --job "$MOVE_JOB" --region "$DB_REGION" --limit 1 --format 'value(metadata.name)' || true)"
+  local execution; execution="$(gc run jobs executions list --job "$1" --region "$2" --limit 1 --format 'value(metadata.name)' || true)"
   gc logging read "resource.type=cloud_run_job AND labels.\"run.googleapis.com/execution_name\"=\"${execution##*/}\"" \
     --limit 200 --order asc --format 'value(textPayload)' || true
   return "$ok"
@@ -523,12 +537,120 @@ switch_back() {
   echo "Set VITE_BACKEND_URL in .env.production to the address above and run the frontend step."
 }
 
+# --------------------------------------------------------------------------
+# Moving profile photos and job evidence from Supabase to Cloud Storage
+# --------------------------------------------------------------------------
+buckets() {
+  say "Storage buckets in ${DB_REGION}"
+  gc services enable storage.googleapis.com iamcredentials.googleapis.com
+
+  # Profile photos can be opened by anyone with the link, as on Supabase
+  gc storage buckets describe "gs://${PHOTOS_BUCKET}" >/dev/null 2>&1 \
+    || gc storage buckets create "gs://${PHOTOS_BUCKET}" --location "$DB_REGION" \
+         --uniform-bucket-level-access --no-public-access-prevention
+  # legacyObjectReader opens a file but, unlike objectViewer, can't list them
+  gc storage buckets add-iam-policy-binding "gs://${PHOTOS_BUCKET}" \
+    --member allUsers --role roles/storage.legacyObjectReader >/dev/null
+
+  # Evidence is private: Google refuses to make any of it public
+  gc storage buckets describe "gs://${EVIDENCE_BUCKET}" >/dev/null 2>&1 \
+    || gc storage buckets create "gs://${EVIDENCE_BUCKET}" --location "$DB_REGION" \
+         --uniform-bucket-level-access --public-access-prevention
+
+  # Big videos come straight from the app with a link made for that one
+  # file. The link is the permission, so any site may use one. Uploads never
+  # added to a job are deleted after a day. No soft delete: replaced uploads
+  # would pile up (and be billed) for a week, and the retention purge should
+  # really delete.
+  printf '[{"origin":["*"],"method":["PUT"],"responseHeader":["Content-Type","x-goog-content-length-range","x-goog-meta-upload-id"],"maxAgeSeconds":3600}]' > "$WORK/cors.json"
+  printf '{"rule":[{"action":{"type":"Delete"},"condition":{"age":1,"matchesPrefix":["incoming/"]}}]}' > "$WORK/incoming.json"
+  gc storage buckets update "gs://${EVIDENCE_BUCKET}" \
+    --cors-file "$WORK/cors.json" --lifecycle-file "$WORK/incoming.json" --clear-soft-delete >/dev/null
+
+  local bucket
+  for bucket in "$PHOTOS_BUCKET" "$EVIDENCE_BUCKET"; do
+    gc storage buckets add-iam-policy-binding "gs://${bucket}" \
+      --member "serviceAccount:$API_SA" --role roles/storage.objectUser >/dev/null
+  done
+  # Lets the API sign its own short-lived links, so there is no key file
+  gc iam service-accounts add-iam-policy-binding "$API_SA" \
+    --member "serviceAccount:$API_SA" --role roles/iam.serviceAccountTokenCreator >/dev/null
+}
+
+files_job() {  # files_job check-access|copy; needs split_env and build_image first
+  # Called from `if`, where set -e is off: check each step by hand
+  gc run jobs deploy "$FILES_JOB" \
+    --image "${IMAGE}:${TAG}" --region "$REGION" \
+    --service-account "$API_SA" \
+    --command python --args "scripts/move_files.py,$1,${PHOTOS_BUCKET},${EVIDENCE_BUCKET}" \
+    --env-vars-file "$WORK/env/env.yaml" \
+    --set-secrets "DATABASE_URL=$(secret_name DATABASE_URL):latest,SUPABASE_SERVICE_ROLE_KEY=$(secret_name SUPABASE_SERVICE_ROLE_KEY):latest" \
+    --set-cloudsql-instances "$CONNECTION" \
+    --cpu 1 --memory 1Gi --task-timeout 3h --max-retries 0 || return 1
+
+  run_job "$FILES_JOB" "$REGION"
+}
+
+move_files() {
+  # Before switch-db the old Render server shares this database, and it
+  # can't open files that are on Google
+  [ -n "$CONNECTION" ] || { echo "Move the database first (bash deploy/gcp/deploy.sh switch-db), then run this again. Nothing was changed."; exit 1; }
+
+  local url; url="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)' 2>/dev/null || true)"
+  if [ -z "$url" ] || ! curl -fsS "$url/health/ready" >/dev/null; then
+    echo "The API in ${REGION} isn't answering, so switch-db may not have finished. Nothing was changed."
+    echo "Run these, then try again: secrets, backend, backup."
+    exit 1
+  fi
+
+  split_env
+  if [ ! -e "$WORK/env/secrets/SUPABASE_SERVICE_ROLE_KEY" ] || ! grep -q '^"SUPABASE_URL"' "$WORK/env/env.yaml"; then
+    echo "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be in $ENV_FILE: the stored files are read with them."
+    exit 1
+  fi
+
+  buckets
+  secrets
+  build_image
+
+  say "Checking that the API can use the buckets (new permissions can take a few minutes)"
+  if ! files_job check-access; then
+    echo
+    echo "The check failed. Photos and evidence stay where they are now, and the app is not affected. Send the lines above for help."
+    exit 1
+  fi
+
+  # New files first, so nothing lands on Supabase behind the copy's back
+  say "Sending new photos and evidence to Google"
+  python3 -I deploy/gcp/switch_env.py set "$ENV_FILE" \
+    "GCS_PHOTOS_BUCKET=${PHOTOS_BUCKET}" "GCS_EVIDENCE_BUCKET=${EVIDENCE_BUCKET}"
+  split_env
+  deploy_api
+
+  say "Copying the files already stored (Supabase keeps its copies)"
+  if ! files_job copy; then
+    echo
+    echo "Some files were not copied. They still open from Supabase, and new files go to Google."
+    echo "Send the lines above for help. This step can be run again at any time."
+    exit 1
+  fi
+
+  cat <<MSG
+
+Profile photos and evidence are on Google. Keep Supabase for now
+(docs/MOVE-FILES-TO-CLOUD-STORAGE.md says when it can go).
+So that videos over 32 MB work, update the websites too:
+  bash deploy/gcp/deploy.sh frontend
+MSG
+}
+
 case "${1:-}" in
   setup|secrets|backend|backup|frontend|database) "$1" ;;
   copy-db) copy_db ;;
   switch-db) switch_db ;;
   retire-old) retire_old ;;
   switch-back) switch_back ;;
+  move-files) move_files ;;
   all) setup; secrets; backend; backup; frontend ;;
-  *) sed -n '2,24p' "$0"; exit 1 ;;
+  *) sed -n '2,28p' "$0"; exit 1 ;;
 esac

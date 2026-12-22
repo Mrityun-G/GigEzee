@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { authorizedFetch } from '../lib/authorizedFetch';
+import { attachEvidence } from '../lib/evidenceUpload';
 import { shrinkPhoto } from './PartnerJobPanel';
 
 // What the evidence store accepts (backend/app/evidence_store.py)
@@ -16,12 +17,17 @@ const OPEN_COMPLAINT = ['OPEN', 'RESPONDED', 'NEEDS_REVIEW', 'ESCALATED'];
 const uploadComplaintFile = async (orderId, chosen) => {
   const file = await shrinkPhoto(chosen);
   const form = new FormData();
-  form.append('file', file, file.name || 'complaint');
+  const path = `/jobs/${encodeURIComponent(orderId)}/evidence`;
+  await attachEvidence(form, file, 'complaint', (details) =>
+    authorizedFetch(`${path}/upload-link`, {
+      method: 'POST',
+      body: JSON.stringify({ ...details, stage: 'COMPLAINT' })
+    }));
   form.append('stage', 'COMPLAINT');
   form.append('category', 'COMPLAINT');
   form.append('captured_at', String(chosen.lastModified || Date.now()));
 
-  await authorizedFetch(`/jobs/${encodeURIComponent(orderId)}/evidence`, {
+  await authorizedFetch(path, {
     method: 'POST',
     body: form,
     timeoutMs: 180000

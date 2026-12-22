@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ArrowLeft, Camera, CircleCheck, Flag, Upload } from 'lucide-react';
 import { adminFetch } from '../api';
+import { attachEvidence } from '../../lib/evidenceUpload';
 import { useDebounced, usePagedFilters, useResource } from '../hooks';
 import { useInspect, useNavigate, useRoute } from '../context';
 import {
@@ -37,11 +38,12 @@ const AdminUpload = ({ bookingId, onDone }) => {
     }
 
     const form = new FormData();
-    form.append('file', chosen);
     form.append('notes', notes.trim());
     setBusy(true);
 
     try {
+      await attachEvidence(form, chosen, 'evidence', (details) =>
+        adminFetch(`/admin/evidence/bookings/${bookingId}/upload-link`, { method: 'POST', body: details }));
       await adminFetch(`/admin/evidence/bookings/${bookingId}/upload`, { method: 'POST', form });
       toast('Added to the case.', 'good');
       setNotes('');

@@ -11,10 +11,11 @@ file link staff open.
 """
 
 import logging
+import uuid
 from datetime import datetime, timedelta
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, aliased
@@ -40,7 +41,7 @@ from app.models.review import Review
 from app.models.service import Service
 from app.models.user import User
 from app.routers.admin_jobs import booking_or_404, booking_verification, report_view
-from app.routers.jobs import store_evidence
+from app.routers.jobs import UploadLinkInput, evidence_bytes, store_evidence, upload_link
 from app.routers.payouts import partner_share
 
 router = APIRouter(prefix="/admin", tags=["Admin portal: evidence"])
@@ -501,18 +502,32 @@ def review_booking(
     return {"evidence_status": report.evidence_status}
 
 
+@router.post("/evidence/bookings/{booking_id}/upload-link")
+def admin_upload_link(
+    booking_id: str,
+    data: UploadLinkInput,
+    admin: User = Depends(require_permission("evidence")),
+    db: Session = Depends(get_db),
+):
+    """Where to send a video too big for the API (see the jobs router)."""
+    booking, _ = booking_or_404(db, booking_id)
+    return upload_link(booking, admin, data)
+
+
 @router.post("/evidence/bookings/{booking_id}/upload")
 async def admin_upload(
     booking_id: str,
-    file: UploadFile = File(...),
+    background: BackgroundTasks,
+    file: Optional[UploadFile] = File(default=None),
+    upload_id: Optional[uuid.UUID] = Form(default=None),
     notes: str = Form(..., min_length=3, max_length=2000),
     admin: User = Depends(require_permission("evidence")),
     db: Session = Depends(get_db),
 ):
     """Staff add a file to the case (e.g. a photo the customer emailed)."""
     booking, _ = booking_or_404(db, booking_id)
-    data = await file.read(evidence_store.MAX_VIDEO_BYTES + 1)
-    row = store_evidence(db, booking, admin, "ADMIN", ADMIN_REVIEW, "ADMIN_REVIEW", file.content_type, data, notes=notes)
+    declared_type, data = await evidence_bytes(booking, admin, file, upload_id)
+    row = store_evidence(db, booking, admin, "ADMIN", ADMIN_REVIEW, "ADMIN_REVIEW", declared_type, data, notes=notes)
     row.status = APPROVED
     row.reviewed_by = staff_email(admin)
     row.reviewed_at = datetime.utcnow()
@@ -521,6 +536,9 @@ async def admin_upload(
                  f"Added a {row.file_type.lower()} to booking {str(booking.id)[:8]}: {notes.strip()}",
                  {"evidence_id": row.id, "sha256": row.sha256})
     db.commit()
+
+    if upload_id is not None:
+        background.add_task(evidence_store.discard_upload, booking.id, admin.id, upload_id)
 
     return evidence_view(row, True)
 
