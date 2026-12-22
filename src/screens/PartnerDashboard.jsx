@@ -14,6 +14,7 @@ import {
 } from '../lib/schedule';
 import { useSecondsLeft } from '../lib/useSecondsLeft';
 import { documentFileError } from '../lib/validators';
+import { safePhotoLink } from '../lib/repairPhoto';
 import { PartnerPayouts } from '../components/PartnerPayouts';
 import { PartnerJobPanel, PartnerReportProblem } from '../components/PartnerJobPanel';
 import { PartnerReliability } from '../components/PartnerReliability';
@@ -2290,9 +2291,9 @@ export const PartnerDashboard = () => {
                     className="flex items-center justify-between gap-2 bg-[#f8f9ff] rounded-xl px-3 py-2"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      {charge.photoUrl && (
+                      {safePhotoLink(charge.photoUrl) && (
                         <img
-                          src={charge.photoUrl}
+                          src={safePhotoLink(charge.photoUrl)}
                           alt={charge.item}
                           className="w-10 aspect-[4/3] object-contain bg-slate-50 shrink-0"
                         />
@@ -2407,7 +2408,7 @@ export const PartnerDashboard = () => {
 
             {activeOrder.repairPhotoUrl && (
               <img
-                src={activeOrder.repairPhotoUrl}
+                src={safePhotoLink(activeOrder.repairPhotoUrl)}
                 alt="Finished repair"
                 className="w-full max-h-48 object-contain bg-slate-50"
               />

@@ -6,6 +6,7 @@ import {
 
 import { auth, storage, isStorageConfigured } from './firebase';
 import { BACKEND_URL } from './authorizedFetch';
+import { onCurrentServer } from './photoLinks';
 
 // Phone cameras produce 3-8 MB photos; the customer only needs to see
 // the part or the finished repair, so shrink before uploading.
@@ -129,7 +130,7 @@ export const isHostedPhoto = (url) => /^https?:\/\//i.test(String(url || ''));
 // written by either phone, so anything else - a javascript: address above
 // all, which React 18 would run when the link is tapped - is dropped.
 export const safePhotoLink = (url) => {
-  const value = String(url || '').trim();
+  const value = onCurrentServer(String(url || '').trim(), BACKEND_URL);
 
   if (isHostedPhoto(value) || /^data:image\/(jpeg|png|webp);base64,/i.test(value)) {
     return value;

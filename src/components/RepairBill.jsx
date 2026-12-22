@@ -86,9 +86,9 @@ export const RepairBill = ({ order, fallbackTrustFee = 0 }) => {
         {approvedExtras.map(([chargeId, charge]) => (
           <div key={chargeId} className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-2 min-w-0 text-slate-500">
-              {charge.photoUrl && (
+              {safePhotoLink(charge.photoUrl) && (
                 <img
-                  src={charge.photoUrl}
+                  src={safePhotoLink(charge.photoUrl)}
                   alt={charge.item}
                   className="w-8 aspect-[4/3] object-contain bg-slate-50 shrink-0"
                 />

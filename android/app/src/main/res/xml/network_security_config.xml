@@ -5,7 +5,8 @@
         <domain includeSubdomains="true">gigezee.in</domain>
         <domain includeSubdomains="true">koodam-api.onrender.com</domain>
         <!-- GigEzee API on Google Cloud Run (docs/DEPLOY-GOOGLE-CLOUD.md) -->
-        <domain includeSubdomains="false">gigezee-api-vm2t6odojq-ts.a.run.app</domain>
+        <domain includeSubdomains="false">gigezee-api-157592341372.asia-south1.run.app</domain>
+        <domain includeSubdomains="false">gigezee-api-vm2t6odojq-el.a.run.app</domain>
         <!-- Allow localhost for development only - this will be overridden by debug build -->
         <domain includeSubdomains="true">10.0.2.2</domain>
         <domain includeSubdomains="true">localhost</domain>

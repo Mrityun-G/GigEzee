@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { ComplaintPanel } from './ComplaintPanel';
 import { authorizedFetch } from '../lib/authorizedFetch';
+import { safePhotoLink } from '../lib/repairPhoto';
 import { halfRate } from '../lib/tax';
 
 const formatRupees = (value) =>
@@ -247,15 +248,15 @@ export const BillingHistory = ({
                   </div>
                 )}
 
-                {bill.repair_photo_url && (
+                {safePhotoLink(bill.repair_photo_url) && (
                   <a
-                    href={bill.repair_photo_url}
+                    href={safePhotoLink(bill.repair_photo_url)}
                     target="_blank"
                     rel="noreferrer"
                     className="block pt-1"
                   >
                     <img
-                      src={bill.repair_photo_url}
+                      src={safePhotoLink(bill.repair_photo_url)}
                       alt="Finished repair"
                       className="w-full max-h-32 object-contain bg-slate-50"
                     />
@@ -277,9 +278,9 @@ export const BillingHistory = ({
                           className="flex justify-between gap-3 mt-1"
                         >
                           <span className="min-w-0">
-                            {charge.photo_url && (
+                            {safePhotoLink(charge.photo_url) && (
                               <a
-                                href={charge.photo_url}
+                                href={safePhotoLink(charge.photo_url)}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="material-symbols-outlined text-[14px] text-[#a14000] align-middle mr-1"

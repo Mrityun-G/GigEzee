@@ -6,7 +6,7 @@ Hosted on Google Cloud (see [docs/DEPLOY-GOOGLE-CLOUD.md](docs/DEPLOY-GOOGLE-CLO
 - **Customer App:** https://gigezee-518310.web.app/
 - **Partner Portal:** https://gigezee-518310.web.app/partner
 - **Admin Portal:** https://gigezee-518310-admin.web.app/ *(standalone build of `admin-portal/`; see [docs/ADMIN-PORTAL.md](docs/ADMIN-PORTAL.md))*
-- **API:** https://gigezee-api-vm2t6odojq-ts.a.run.app/health
+- **API:** https://gigezee-api-157592341372.asia-south1.run.app/health
 
 The older Vercel sites (koodam-app.vercel.app) and the Render API stay up until the Android apps are updated.
 
@@ -122,7 +122,7 @@ npm run build:admin  # Builds standalone admin portal into admin-portal/dist/
 ```bash
 npm run apk                      # API from .env.production's VITE_BACKEND_URL
 # Or point the APKs at another API:
-# BACKEND=https://gigezee-api-vm2t6odojq-ts.a.run.app npm run apk
+# BACKEND=https://gigezee-api-157592341372.asia-south1.run.app npm run apk
 # BACKEND=local npm run apk      # laptop backend on the Wi-Fi network
 ```
 
