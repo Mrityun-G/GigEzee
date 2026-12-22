@@ -36,7 +36,9 @@ names the database's region:
 As of December 2026 the live database is on `aws-0-ap-southeast-2`, which is
 Sydney (`Cloud_Platform_Comparison.pdf` labels it Mumbai by mistake), so
 the script defaults to `australia-southeast1`. If the Supabase project
-moves to Mumbai later, redeploy with `REGION=asia-south1`. The API gets a
+moves to Mumbai later, redeploy with `REGION=asia-south1`. To move the
+database itself to Google Cloud, follow `docs/MOVE-TO-CLOUD-SQL.md`; the
+script then picks the database's region by itself. The API gets a
 new address then, so the websites and APKs need rebuilding (a custom
 domain avoids that).
 
