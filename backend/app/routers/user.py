@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime
 from typing import Optional
 
@@ -5,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 from uuid import UUID
 
+from app import google_storage
 from app.auth import current_firebase_claims, current_firebase_uid, token_email
 from app.authz import has_permission, require_self, require_user
 from app.database import get_db
@@ -19,6 +21,7 @@ from app.firebase_rtdb import link_partner_owner
 from app.sign_ins import record_sign_in
 from app.supabase_storage import StorageUnavailable, upload as storage_upload
 
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/users",
@@ -492,7 +495,7 @@ def delete_my_account(
 # PROFILE PHOTO
 # Uploaded through the server so the Firebase sign-in can be checked and
 # the file looked at before it is stored. The browser used to write
-# straight into the Supabase bucket with the anon key, which meant the
+# straight into a Supabase bucket with the anon key, which meant the
 # bucket had to accept writes from anyone holding that key.
 # --------------------------------------------------
 
@@ -532,12 +535,26 @@ async def upload_my_avatar(
     )
 
     try:
-        url = storage_upload(
-            AVATAR_BUCKET,
-            path,
-            data,
-            content_type=content_type
-        )
+        if google_storage.photos_on():
+            # The name changes with every new photo, so it can be cached
+            google_storage.put(
+                google_storage.PHOTOS_BUCKET, path, data, content_type,
+                "public, max-age=86400"
+            )
+            url = google_storage.public_url(google_storage.PHOTOS_BUCKET, path)
+        else:
+            url = storage_upload(
+                AVATAR_BUCKET,
+                path,
+                data,
+                content_type=content_type
+            )
+    except google_storage.AlreadyStored:
+        # Two uploads in the same second share a name
+        raise HTTPException(status_code=409, detail="Please try again in a moment.")
+    except google_storage.GoogleStorageError as error:
+        logger.warning("Profile photo upload failed: %s", error)
+        raise HTTPException(status_code=503, detail="Couldn't save the photo. Please try again.")
     except StorageUnavailable as error:
         raise HTTPException(status_code=503, detail=str(error))
 

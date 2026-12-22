@@ -19,7 +19,7 @@ from sqlalchemy import and_, case, func, inspect, text
 from sqlalchemy.orm import Session, aliased, object_session
 
 import app.authz as authz
-from app import admin_sessions, audit, security_events, staff_mfa
+from app import admin_sessions, audit, google_storage, security_events, staff_mfa
 from app.admin_common import (
     by_day, day_keys, iso, money, number, page_of, paginate, paging, text_search,
 )
@@ -1154,6 +1154,15 @@ def system_status(
 
     ivr_parts = [bool(IVR_PHONE_NUMBER), bool(IVR_PUBLIC_URL), bool(TWILIO_AUTH_TOKEN)]
 
+    if google_storage.photos_on() and google_storage.evidence_on():
+        storage_state, storage_detail = "ok", "Google Cloud Storage"
+    elif google_storage.photos_on() or google_storage.evidence_on():
+        storage_state, storage_detail = "warning", "Only one of GCS_PHOTOS_BUCKET and GCS_EVIDENCE_BUCKET is set"
+    elif SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY:
+        storage_state, storage_detail = "ok", "Supabase"
+    else:
+        storage_state, storage_detail = "off", "Neither Google Cloud Storage nor Supabase is set up"
+
     integrations = [
         integration(
             "firebase_auth", "Firebase sign-in",
@@ -1166,10 +1175,8 @@ def system_status(
             "Phone bookings, cash payments, booking chats and live orders here, Firebase sign-in records",
         ),
         integration(
-            "supabase_storage", "Supabase storage",
-            "ok" if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY else "off",
-            "Configured" if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY else "SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY isn't set",
-            "Profile photos",
+            "file_storage", "File storage", storage_state, storage_detail,
+            "Profile photos and job evidence",
         ),
         integration(
             "razorpay", "Razorpay payments",

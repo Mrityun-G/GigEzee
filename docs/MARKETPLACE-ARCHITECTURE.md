@@ -119,12 +119,15 @@ New permissions: `evidence`, `verification_override`, `refunds`,
 
 ### 2.3 Evidence
 
-- Private Supabase Storage bucket `gigezee-evidence`, paths
+- Private bucket: Google Cloud Storage when `GCS_EVIDENCE_BUCKET` is set,
+  otherwise Supabase Storage bucket `gigezee-evidence`. Each row records
+  where its own file is. Paths
   `<booking-id>/<stage>/<evidence-id>.<ext>`. Uploads go through the
-  backend (`x-upsert: false`), so nothing can be overwritten and the
-  browser holds no storage key. Viewing uses 5-minute signed URLs issued
+  backend, which never overwrites, and the browser holds no storage key.
+  On Google, videos over 25 MB go to a holding folder through a signed link
+  for that one file, and the backend checks them before they count. Viewing uses 5-minute signed URLs issued
   after an access check.
-- Without Supabase configured (local development and tests) files are
+- With neither configured (local development and tests) files are
   kept in an `evidence_blobs` table and served through short-lived,
   HMAC-signed backend links. Same API either way.
 - `service_evidence` keeps metadata, a SHA-256 of the file, optional

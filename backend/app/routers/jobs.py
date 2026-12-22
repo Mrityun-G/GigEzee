@@ -7,6 +7,8 @@ verification mode (booking_details.verification_mode = SERVER).
     customer POST /jobs/{order}/arrival/code       show my arrival code
     partner  POST /jobs/{order}/arrival/verify     enter the customer's code
     partner  POST /jobs/{order}/evidence           before/during/after photos
+    partner  POST /jobs/{order}/evidence/upload-link
+                                                   where to send a big video
     both     GET  /jobs/{order}/evidence           the files, by short-lived link
     uploader PATCH/DELETE /jobs/{order}/evidence/{id}
                                                    relabel or take back a file
@@ -26,7 +28,8 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func
@@ -765,7 +768,7 @@ def store_evidence(
         stage=stage,
         category=category,
         storage_backend=backend,
-        bucket=evidence_store.BUCKET if backend == evidence_store.SUPABASE else None,
+        bucket=evidence_store.bucket_for(backend),
         storage_path=path,
         file_type=file_type,
         content_type=content_type,
@@ -797,6 +800,51 @@ def store_evidence(
         report.evidence_status = PENDING_REVIEW
 
     return row
+
+
+class UploadLinkInput(BaseModel):
+    content_type: str = Field(max_length=100)
+    size: int = Field(gt=0)
+
+
+def upload_link(booking: Booking, uploader: User, data: UploadLinkInput) -> dict:
+    """
+    {"direct": false} when the file should go through the API as usual.
+    Shared with the admin portal.
+    """
+    content_type = data.content_type.split(";")[0].strip().lower()
+
+    if content_type not in evidence_store.VIDEO_TYPES:
+        raise HTTPException(status_code=400, detail="Only MP4, WebM or MOV videos can be sent this way.")
+
+    if data.size > evidence_store.MAX_VIDEO_BYTES:
+        raise HTTPException(status_code=400, detail="Videos can be up to 40 MB. Record a shorter clip.")
+
+    try:
+        link = evidence_store.upload_link(booking.id, uploader.id, content_type)
+    except evidence_store.StorageError as error:
+        raise HTTPException(status_code=503, detail=str(error))
+
+    return {"direct": link is not None, **(link or {})}
+
+
+async def evidence_bytes(booking: Booking, uploader: User, file: Optional[UploadFile],
+                         upload_id: Optional[uuid.UUID]) -> tuple:
+    """
+    (declared type, bytes) of a file sent with the request, or of one sent
+    to its upload link. Shared with the admin portal.
+    """
+    if (file is None) == (upload_id is None):
+        raise HTTPException(status_code=422, detail="Choose a photo or video.")
+
+    if file is not None:
+        return file.content_type, await file.read(evidence_store.MAX_VIDEO_BYTES + 1)
+
+    try:
+        # What the file really is gets checked from its bytes, as always
+        return "", await run_in_threadpool(evidence_store.claim_upload, booking.id, uploader.id, upload_id)
+    except evidence_store.StorageError as error:
+        raise HTTPException(status_code=409, detail=str(error))
 
 
 def evidence_item(row: ServiceEvidence, with_link: bool = True, can_edit: bool = False) -> dict:
@@ -877,10 +925,45 @@ def own_evidence(db: Session, job: Job, evidence_id: str) -> ServiceEvidence:
     return row
 
 
+def check_stage_has_room(job: Job, stage: str, caller: User, db: Session) -> None:
+    already = db.query(func.count(ServiceEvidence.id)).filter(
+        ServiceEvidence.booking_id == job.booking.id,
+        ServiceEvidence.stage == stage,
+        ServiceEvidence.uploaded_by_user_id == caller.id,
+    ).scalar()
+
+    if already >= MAX_FILES_PER_STAGE:
+        raise HTTPException(status_code=429, detail="That's the most files one stage can hold.")
+
+
+class JobUploadLinkInput(UploadLinkInput):
+    stage: str = Field(pattern=r"^(BEFORE|DURING|AFTER|COMPLAINT)$")
+
+
+@router.post("/jobs/{order_id}/evidence/upload-link")
+def evidence_upload_link(
+    order_id: str,
+    data: JobUploadLinkInput,
+    caller: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """
+    Where to send a video too big for the API. Send it there, then call
+    POST /jobs/{order}/evidence with upload_id in place of the file.
+    """
+    job = load_job(db, order_id, caller)
+    evidence_window(job, data.stage, db)
+    check_stage_has_room(job, data.stage, caller, db)
+
+    return upload_link(job.booking, caller, data)
+
+
 @router.post("/jobs/{order_id}/evidence")
 async def upload_evidence(
     order_id: str,
-    file: UploadFile = File(...),
+    background: BackgroundTasks,
+    file: Optional[UploadFile] = File(default=None),
+    upload_id: Optional[uuid.UUID] = Form(default=None),
     stage: str = Form(..., pattern=r"^(BEFORE|DURING|AFTER|COMPLAINT)$"),
     category: str = Form(..., min_length=2, max_length=40),
     notes: Optional[str] = Form(default=None, max_length=2000),
@@ -898,16 +981,9 @@ async def upload_evidence(
 
     evidence_window(job, stage, db)
 
-    already = db.query(func.count(ServiceEvidence.id)).filter(
-        ServiceEvidence.booking_id == job.booking.id,
-        ServiceEvidence.stage == stage,
-        ServiceEvidence.uploaded_by_user_id == caller.id,
-    ).scalar()
+    check_stage_has_room(job, stage, caller, db)
 
-    if already >= MAX_FILES_PER_STAGE:
-        raise HTTPException(status_code=429, detail="That's the most files one stage can hold.")
-
-    data = await file.read(evidence_store.MAX_VIDEO_BYTES + 1)
+    declared_type, data = await evidence_bytes(job.booking, caller, file, upload_id)
 
     complaint_id = None
 
@@ -919,7 +995,7 @@ async def upload_evidence(
     lng = to_float(longitude, -180, 180)
 
     row = store_evidence(
-        db, job.booking, caller, job.role, stage, category, file.content_type, data,
+        db, job.booking, caller, job.role, stage, category, declared_type, data,
         notes=notes,
         latitude=lat if lng is not None else None,
         longitude=lng if lat is not None else None,
@@ -943,6 +1019,9 @@ async def upload_evidence(
             ))
 
     db.commit()
+
+    if upload_id is not None:
+        background.add_task(evidence_store.discard_upload, job.booking.id, caller.id, upload_id)
 
     return {"evidence": evidence_item(row, can_edit=may_change(job, row, db)), "state": state(db, job)}
 

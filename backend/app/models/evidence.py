@@ -2,9 +2,10 @@
 Photos and videos that show what a job looked like before, during and
 after the work, plus anything added to a complaint or by staff.
 
-Files live in a private Supabase Storage bucket and are only ever shown
-through short-lived signed links (app/evidence_store.py). When Supabase
-isn't configured (local development, tests) the bytes are kept in
+Files live in a private bucket (Google Cloud Storage or Supabase Storage)
+and are only ever shown through short-lived signed links
+(app/evidence_store.py). When neither is configured (local development,
+tests), or the bucket can't be reached, the bytes are kept in
 evidence_blobs instead, behind the same access checks.
 
 Nothing here can be replaced or deleted by a customer or partner. While
@@ -84,7 +85,7 @@ class ServiceEvidence(Base):
 
     category = Column(String, nullable=False)
 
-    # SUPABASE or DATABASE
+    # GOOGLE, SUPABASE or DATABASE
     storage_backend = Column(String, nullable=False)
 
     bucket = Column(String, nullable=True)

@@ -4,6 +4,7 @@ runs this).
 
     python3 deploy/gcp/switch_env.py to-cloudsql backend/.env URL_FILE
     python3 deploy/gcp/switch_env.py to-supabase backend/.env
+    python3 deploy/gcp/switch_env.py set backend/.env NAME=VALUE...
 
 The Supabase address is kept in the same file as SUPABASE_DATABASE_URL,
 which split_env.py never sends to the API. Values are never printed.
@@ -38,7 +39,7 @@ def rewrite(env_file: Path, changes: dict) -> None:
     os.replace(new, env_file)
 
 
-def main(action: str, env_file: str, url_file: str = "") -> None:
+def main(action: str, env_file: str, *rest: str) -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from split_env import parse
 
@@ -50,7 +51,7 @@ def main(action: str, env_file: str, url_file: str = "") -> None:
             sys.exit(f"{env_file} already points at Cloud SQL")
 
         rewrite(path, {
-            "DATABASE_URL": Path(url_file).read_text(encoding="utf-8").strip(),
+            "DATABASE_URL": Path(rest[0]).read_text(encoding="utf-8").strip(),
             "SUPABASE_DATABASE_URL": values["DATABASE_URL"],
         })
     elif action == "to-supabase":
@@ -58,12 +59,16 @@ def main(action: str, env_file: str, url_file: str = "") -> None:
             sys.exit(f"{env_file} has no SUPABASE_DATABASE_URL to go back to")
 
         rewrite(path, {"DATABASE_URL": values["SUPABASE_DATABASE_URL"], "SUPABASE_DATABASE_URL": None})
+    elif action == "set":
+        rewrite(path, dict(pair.split("=", 1) for pair in rest))
     else:
         sys.exit(__doc__)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4):
+    # to-supabase takes nothing more, to-cloudsql one file, set any number
+    extra = len(sys.argv) - 3
+    if not {"to-supabase": extra == 0, "to-cloudsql": extra == 1, "set": extra > 0}.get("".join(sys.argv[1:2])):
         sys.exit(__doc__)
 
     main(*sys.argv[1:])

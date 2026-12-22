@@ -10,5 +10,6 @@ requests==2.34.2
 PyJWT==2.15.1
 cryptography==50.0.0
 firebase-admin==7.7.0
+google-cloud-storage==3.18.2
 anthropic==1.15.0
 bcrypt==5.1.0

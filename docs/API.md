@@ -21,6 +21,7 @@ code mode (`verification_mode = SERVER`); others get 409.
 | POST | `/jobs/{order}/arrival/verify` | partner | Body `{"code"}`. Verifies arrival; writes it to the live order. |
 | POST | `/jobs/{order}/notes` | both | Customer: `problem_description` before work starts. Partner: `inspection_notes` until work starts, `completion_notes` until completion is requested. |
 | POST | `/jobs/{order}/evidence` | both | Multipart: `file`, `stage` (BEFORE, DURING, AFTER, COMPLAINT), `category`, optional `notes`, `latitude`, `longitude`, `accuracy`, `captured_at`. JPEG, PNG, WebP up to 8 MB; MP4, WebM, MOV up to 40 MB. The file type is checked from its bytes. |
+| POST | `/jobs/{order}/evidence/upload-link` | both | Body `{"stage", "content_type", "size"}`, for a video too big for one request. `{"direct": false}`: send it as usual. Otherwise send the file with the `method`, `url` and `headers` given, then call `POST /jobs/{order}/evidence` with `upload_id` in place of `file`. Staff: `/admin/evidence/bookings/{id}/upload-link`. |
 | GET | `/jobs/{order}/evidence` | both | The job's files with 5-minute signed links. |
 | POST | `/jobs/{order}/start` | partner | Needs verified arrival, the required before-service photos and inspection notes. |
 | POST | `/jobs/{order}/completion/request` | partner | Needs the required after-service photos, completion notes and no unanswered extra-parts cost. Sends a separate completion code. |
@@ -29,7 +30,7 @@ code mode (`verification_mode = SERVER`); others get 409.
 | POST | `/jobs/{order}/partner-complaint` | partner | Body `{"category", "description"}`. One per job. |
 | GET | `/jobs/{order}/partner-complaint` | partner | The partner's report on this job and its outcome. |
 | GET | `/complaint-categories` | anyone | The complaint categories. |
-| GET | `/evidence/{id}/file?expires&sig` | signed link | Serves a database-stored file (local development only; production uses Supabase signed URLs). |
+| GET | `/evidence/{id}/file?expires&sig` | signed link | Serves a database-stored file (local development, or when the bucket couldn't be reached; other files use the bucket's signed URLs). |
 
 Code errors carry a `code`: `WRONG_CODE` (with tries left), `EXPIRED`,
 `LOCKED`, `NO_ACTIVE_CODE`, `RATE_LIMITED` (429), `NOT_ALLOWED` (409).

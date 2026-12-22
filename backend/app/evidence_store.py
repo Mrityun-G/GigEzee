@@ -1,13 +1,17 @@
 """
 Where evidence files are kept, and how they are shown.
 
-Production: a private Supabase Storage bucket (SUPABASE_EVIDENCE_BUCKET,
-default gigezee-evidence). The backend uploads with the service role key
-and x-upsert: false, so a file can never be overwritten, and the browser
-never holds a storage key. Files are shown through signed URLs that last
-SIGNED_SECONDS, issued only after the caller's access is checked.
+Production: a private bucket. Google Cloud Storage when
+GCS_EVIDENCE_BUCKET is set (app/google_storage.py), otherwise Supabase
+Storage (SUPABASE_EVIDENCE_BUCKET, default gigezee-evidence). The backend
+never overwrites a file, and the browser never holds a storage key. Files
+are shown through signed URLs that last SIGNED_SECONDS, issued only after
+the caller's access is checked.
 
-Without Supabase (local development, tests): the bytes go into the
+Each row says where its own file is (storage_backend, bucket), so files on
+Supabase keep working while scripts/move_files.py copies them to Google.
+
+With neither (local development, tests): the bytes go into the
 evidence_blobs table and are served by GET /evidence/{id}/file with a
 short-lived HMAC signature in the link, behind the same access checks.
 """
@@ -16,12 +20,13 @@ import hashlib
 import logging
 import os
 import time
+import uuid
 from typing import Optional
 
 import requests
 from sqlalchemy.orm import Session
 
-from app import supabase_storage
+from app import google_storage, supabase_storage
 from app.config import SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL
 from app.models.evidence import EvidenceBlob, ServiceEvidence
 from app.secrets_util import constant_time_equal, keyed_hash
@@ -38,10 +43,11 @@ MAX_VIDEO_BYTES = 40 * 1024 * 1024
 IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 VIDEO_TYPES = {"video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov"}
 
+GOOGLE = "GOOGLE"
 SUPABASE = "SUPABASE"
 DATABASE = "DATABASE"
 
-# Set False in tests to keep everything in the database
+# Set False in tests to leave Supabase out
 USE_SUPABASE = True
 
 _bucket_checked = {"done": False}
@@ -52,7 +58,15 @@ class StorageError(RuntimeError):
 
 
 def backend() -> str:
+    """Where a new file goes."""
+    if google_storage.evidence_on():
+        return GOOGLE
+
     return SUPABASE if USE_SUPABASE and supabase_storage.is_configured() else DATABASE
+
+
+def bucket_for(where: str) -> Optional[str]:
+    return {GOOGLE: google_storage.EVIDENCE_BUCKET, SUPABASE: BUCKET}.get(where)
 
 
 def sniff(data: bytes) -> Optional[str]:
@@ -153,15 +167,30 @@ def ensure_bucket() -> None:
         logger.warning("Couldn't check the evidence bucket; will try again")
 
 
+def _keep_in_database(db: Session, evidence: ServiceEvidence, data: bytes) -> None:
+    evidence.storage_backend = DATABASE
+    evidence.bucket = None
+    db.add(EvidenceBlob(evidence_id=evidence.id, data=data))
+
+
 def put(db: Session, evidence: ServiceEvidence, data: bytes) -> None:
     """Store the file for an evidence row that is already added to the session.
 
-    Tries Supabase Storage first. If Supabase is unreachable or refuses the
-    upload, falls back to keeping the bytes in the evidence_blobs table so
-    uploads never fail completely when storage is temporarily down.
+    Tries the bucket first. If it is unreachable or refuses the upload,
+    falls back to keeping the bytes in the evidence_blobs table so uploads
+    never fail completely when storage is temporarily down.
     """
     if evidence.storage_backend == DATABASE:
-        db.add(EvidenceBlob(evidence_id=evidence.id, data=data))
+        _keep_in_database(db, evidence, data)
+        return
+
+    if evidence.storage_backend == GOOGLE:
+        try:
+            google_storage.put(evidence.bucket, evidence.storage_path, data,
+                               evidence.content_type, "private, max-age=300")
+        except google_storage.GoogleStorageError as error:
+            logger.warning("Evidence upload failed, falling back to database: %s", error)
+            _keep_in_database(db, evidence, data)
         return
 
     ensure_bucket()
@@ -180,9 +209,7 @@ def put(db: Session, evidence: ServiceEvidence, data: bytes) -> None:
         )
     except requests.RequestException as error:
         logger.warning("Supabase storage unreachable, falling back to database: %s", error)
-        evidence.storage_backend = DATABASE
-        evidence.bucket = None
-        db.add(EvidenceBlob(evidence_id=evidence.id, data=data))
+        _keep_in_database(db, evidence, data)
         return
 
     if response.status_code >= 400:
@@ -190,10 +217,69 @@ def put(db: Session, evidence: ServiceEvidence, data: bytes) -> None:
             "Evidence upload refused (%s), falling back to database: %s",
             response.status_code, response.text[:200],
         )
-        evidence.storage_backend = DATABASE
-        evidence.bucket = None
-        db.add(EvidenceBlob(evidence_id=evidence.id, data=data))
-        return
+        _keep_in_database(db, evidence, data)
+
+
+# ---------------------------------------------------------
+# Videos too big to pass through the API
+#
+# Cloud Run refuses any request over 32 MiB, and videos may be 40 MB. The
+# app sends a big one straight to a holding folder in the bucket, with a
+# link made for that one file, then tells the API to add it to the job.
+# The file only becomes evidence there, after the same checks as any
+# other: until then nothing points at it, and Google deletes whatever is
+# left in the holding folder after a day.
+# ---------------------------------------------------------
+
+HOLDING_FOLDER = "incoming"
+
+UPLOAD_LINK_SECONDS = 900
+
+
+def _holding_path(booking_id, user_id, upload_id: uuid.UUID) -> str:
+    # Built from the booking and the caller, so an upload can only be
+    # claimed by the person who made it, for the job they made it for
+    return f"{HOLDING_FOLDER}/{booking_id}/{user_id}/{upload_id}"
+
+
+def upload_link(booking_id, user_id, content_type: str) -> Optional[dict]:
+    """Where to send a big file, or None when it has to go through the API."""
+    if backend() != GOOGLE:
+        return None
+
+    upload_id = uuid.uuid4()
+
+    try:
+        link = google_storage.signed_upload(
+            google_storage.EVIDENCE_BUCKET, _holding_path(booking_id, user_id, upload_id),
+            content_type, MAX_VIDEO_BYTES, UPLOAD_LINK_SECONDS,
+        )
+    except google_storage.GoogleStorageError as error:
+        raise StorageError("File storage didn't answer. Please try again.") from error
+
+    return {"upload_id": str(upload_id), "method": "PUT", **link}
+
+
+def claim_upload(booking_id, user_id, upload_id: uuid.UUID) -> bytes:
+    """The bytes of a file sent with upload_link."""
+    if backend() != GOOGLE:
+        raise StorageError("The upload wasn't found. Please send the file again.")
+
+    try:
+        return google_storage.get(google_storage.EVIDENCE_BUCKET,
+                                  _holding_path(booking_id, user_id, upload_id), MAX_VIDEO_BYTES)
+    except google_storage.NotStored as error:
+        raise StorageError("The upload wasn't found. Please send the file again.") from error
+    except google_storage.GoogleStorageError as error:
+        raise StorageError("File storage didn't answer. Please try again.") from error
+
+
+def discard_upload(booking_id, user_id, upload_id: uuid.UUID) -> None:
+    """Best effort: the holding folder empties itself after a day."""
+    try:
+        google_storage.remove(google_storage.EVIDENCE_BUCKET, _holding_path(booking_id, user_id, upload_id))
+    except google_storage.GoogleStorageError as error:
+        logger.warning("Couldn't empty the holding folder: %s", error)
 
 
 def _link_signature(evidence_id, expires: int) -> str:
@@ -202,7 +288,7 @@ def _link_signature(evidence_id, expires: int) -> str:
 
 def signed_url(evidence: ServiceEvidence, seconds: int = SIGNED_SECONDS) -> Optional[str]:
     """
-    A link that shows the file for `seconds`. Supabase links are absolute;
+    A link that shows the file for `seconds`. Bucket links are absolute;
     database links are a backend path the apps put their backend URL in
     front of (the same as /photos/... links).
     """
@@ -212,6 +298,13 @@ def signed_url(evidence: ServiceEvidence, seconds: int = SIGNED_SECONDS) -> Opti
     if evidence.storage_backend == DATABASE:
         expires = int(time.time()) + seconds
         return f"/evidence/{evidence.id}/file?expires={expires}&sig={_link_signature(evidence.id, expires)}"
+
+    if evidence.storage_backend == GOOGLE:
+        try:
+            return google_storage.signed_url(evidence.bucket, evidence.storage_path, seconds)
+        except google_storage.GoogleStorageError as error:
+            logger.warning("No link for evidence %s: %s", evidence.id, error)
+            return None
 
     try:
         response = requests.post(
@@ -256,6 +349,13 @@ def purge_file(db: Session, evidence: ServiceEvidence) -> None:
 
         if blob is not None:
             db.delete(blob)
+        return
+
+    if evidence.storage_backend == GOOGLE:
+        try:
+            google_storage.remove(evidence.bucket, evidence.storage_path)
+        except google_storage.GoogleStorageError as error:
+            raise StorageError("Couldn't reach file storage.") from error
         return
 
     try:

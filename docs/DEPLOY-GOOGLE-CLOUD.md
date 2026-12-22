@@ -107,10 +107,11 @@ gcloud run services logs read gigezee-api --region $REGION --project gigezee-518
 
 ### Upload size
 
-Cloud Run rejects any request over **32 MiB**. The arrival/completion
-evidence video and admin evidence uploads allow 40 MB, so videos between
-32 and 40 MB will fail with 413 until those uploads go straight to
-storage from the app. Everything else is 8 MB or less.
+Cloud Run rejects any request over **32 MiB**, and evidence videos may be
+40 MB. Once files are on Cloud Storage
+([MOVE-FILES-TO-CLOUD-STORAGE.md](MOVE-FILES-TO-CLOUD-STORAGE.md)), the
+apps send videos over 25 MB straight to the bucket. Until then, videos
+between 32 and 40 MB fail with 413. Everything else is 8 MB or less.
 
 ## 5. Daily database backup
 

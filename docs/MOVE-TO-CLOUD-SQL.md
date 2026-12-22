@@ -9,7 +9,7 @@ moves as it is and the app's code doesn't change. Everything runs from
 | On Supabase today | In this move |
 |---|---|
 | Database (all tables, job photos and ID documents included) | **Moves to Cloud SQL** |
-| Profile photos and evidence files (Supabase Storage) | Stay for now |
+| Profile photos and evidence files (Supabase Storage) | Stay for now; next: [MOVE-FILES-TO-CLOUD-STORAGE.md](MOVE-FILES-TO-CLOUD-STORAGE.md) |
 | "Continue with Google" sign-in (Supabase OAuth) | Stays for now |
 
 **Keep the Supabase project running** until the last two have moved as well.
