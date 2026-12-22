@@ -223,6 +223,11 @@ BUDGET_AMOUNT=10000INR bash deploy/gcp/deploy.sh alerts
 The account needs to be an administrator of the billing account to set the
 budget. The number of checks is well inside Google's free amount.
 
+## 9. Automatic deploys
+
+Merges to `main` can deploy by themselves from GitHub. See
+[AUTO-DEPLOY.md](AUTO-DEPLOY.md).
+
 ## Troubleshooting
 
 - **`hosting:sites:create` fails with 404 "Requested entity was not

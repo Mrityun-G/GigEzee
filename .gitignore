@@ -50,3 +50,6 @@ admin-portal/dist/
 test-results/
 playwright-report/
 reports/e2e-results.json
+
+# Short-lived Google sign-in file made during automatic deploys
+gha-creds-*.json

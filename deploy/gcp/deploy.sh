@@ -10,6 +10,9 @@
 #   bash deploy/gcp/deploy.sh alerts     # emails when the API is down or costs grow
 #   bash deploy/gcp/deploy.sh all        # all of the above, in that order
 #
+# Deploying by itself when a change is merged (docs/AUTO-DEPLOY.md):
+#   bash deploy/gcp/deploy.sh auto-deploy  # once, after switch-db: let GitHub deploy
+#
 # Moving the database from Supabase to Cloud SQL (docs/MOVE-TO-CLOUD-SQL.md):
 #   bash deploy/gcp/deploy.sh database     # once: create the Cloud SQL database (billed monthly)
 #   bash deploy/gcp/deploy.sh copy-db      # practice copy; the app stays on Supabase
@@ -75,6 +78,12 @@ CLOUDSQL_SECRET="gigezee-move-cloudsql-url"
 FILES_JOB="gigezee-move-files"
 PHOTOS_BUCKET="${PROJECT_ID}-gigezee-photos"
 EVIDENCE_BUCKET="${PROJECT_ID}-gigezee-evidence"
+DEPLOY_SA="gigezee-deploy@${PROJECT_ID}.iam.gserviceaccount.com"
+WEB_SECRET="gigezee-web-env"   # a copy of .env.production, for GitHub's builds
+GITHUB_REPO_ID="1397049778"    # Mrityun-G/GigEzee; stays the same if it's renamed
+GITHUB_POOL="github"           # these two names are also in .github/workflows/deploy.yml
+GITHUB_PROVIDER="gigezee"
+FIREBASE_TOOLS="firebase-tools@14.27.0"
 use_region() { REGION="$1"; IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/api"; }
 use_region "$REGION"
 WORK="$(mktemp -d)"
@@ -314,6 +323,13 @@ MSG
   exit 1
 }
 
+build_websites() {
+  say "Building the customer app and the admin portal"
+  npm run build
+  # The portal must never forward to itself (docs/ADMIN-PORTAL.md)
+  VITE_ADMIN_PORTAL_URL= npm run build:admin
+}
+
 frontend() {
   [ -f .env.production ] || { echo "No .env.production. Copy .env.example to it and fill in the VITE_ values; VITE_BACKEND_URL is the API address from the backend step."; exit 1; }
 
@@ -322,13 +338,10 @@ frontend() {
     echo "Warning: .env.production's VITE_BACKEND_URL is not ${url}"
   fi
 
-  local fb=(npx -y firebase-tools@14)
+  local fb=(npx -y "$FIREBASE_TOOLS")
 
-  say "Building the customer app and the admin portal"
   npm ci
-  npm run build
-  # The portal must never forward to itself (docs/ADMIN-PORTAL.md)
-  VITE_ADMIN_PORTAL_URL= npm run build:admin
+  build_websites
 
   say "Firebase Hosting sites"
   ensure_firebase
@@ -339,6 +352,11 @@ frontend() {
 
   say "Deploying"
   "${fb[@]}" deploy --only hosting --project "$PROJECT_ID"
+
+  # Automatic deploys build with a saved copy of these settings
+  if gc secrets describe "$WEB_SECRET" >/dev/null 2>&1; then
+    store_secret "$WEB_SECRET" .env.production "$DEPLOY_SA"
+  fi
 
   cat <<EOF
 
@@ -819,6 +837,128 @@ So that videos over 32 MB work, update the websites too:
 MSG
 }
 
+# --------------------------------------------------------------------------
+# Automatic deploys from GitHub (docs/AUTO-DEPLOY.md)
+# --------------------------------------------------------------------------
+auto_deploy() {
+  # A deploy during the move would put the API back in the middle of it
+  [ -n "$CONNECTION" ] || { echo "Move the database first (bash deploy/gcp/deploy.sh switch-db), then run this again. Nothing was changed."; exit 1; }
+
+  local url; url="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)' 2>/dev/null || true)"
+  if [ -z "$url" ] || ! curl -fsS "$url/health/ready" >/dev/null; then
+    echo "The API in ${REGION} isn't answering, so switch-db may not have finished. Nothing was changed."
+    exit 1
+  fi
+
+  # Every merge will publish the websites with these settings, so they must
+  # name this API. Cloud Run gives a service two addresses; both work.
+  [ -f .env.production ] || { echo "No .env.production. Run the frontend step first. Nothing was changed."; exit 1; }
+  local api addresses
+  api="$(sed -n 's#^VITE_BACKEND_URL=\(https://[^/[:space:]]*\)/\{0,1\}[[:space:]]*$#\1#p' .env.production | tail -n 1)"
+  addresses="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(metadata.annotations."run.googleapis.com/urls")' 2>/dev/null || true)"
+  if [ -z "$api" ] || ! grep -qF "\"${api}\"" <<<"\"${url}\" ${addresses}"; then
+    echo "VITE_BACKEND_URL in .env.production is not this API. Set it to ${url}, then run the frontend step and this one. Nothing was changed."
+    exit 1
+  fi
+
+  say "Turning on the sign-in APIs"
+  gc services enable iam.googleapis.com iamcredentials.googleapis.com \
+    sts.googleapis.com cloudresourcemanager.googleapis.com
+
+  say "The account GitHub deploys with"
+  gc iam service-accounts describe "$DEPLOY_SA" >/dev/null 2>&1 \
+    || gc iam service-accounts create gigezee-deploy --display-name "GigEzee deploys from GitHub"
+
+  # Only what a deploy needs: push an image, update this one service (which
+  # runs as the API's account), and publish the websites
+  retry gc artifacts repositories add-iam-policy-binding "$AR_REPO" --location "$REGION" \
+    --member "serviceAccount:$DEPLOY_SA" --role roles/artifactregistry.writer >/dev/null
+  retry gc run services add-iam-policy-binding "$SERVICE" --region "$REGION" \
+    --member "serviceAccount:$DEPLOY_SA" --role roles/run.developer >/dev/null
+  retry gc iam service-accounts add-iam-policy-binding "$API_SA" \
+    --member "serviceAccount:$DEPLOY_SA" --role roles/iam.serviceAccountUser >/dev/null
+  local role
+  for role in roles/firebasehosting.admin roles/serviceusage.serviceUsageConsumer; do
+    retry gc projects add-iam-policy-binding "$PROJECT_ID" \
+      --member "serviceAccount:$DEPLOY_SA" --role "$role" --condition None >/dev/null
+  done
+
+  say "Website settings for GitHub's builds"
+  store_secret "$WEB_SECRET" .env.production "$DEPLOY_SA"
+
+  # GitHub proves which repository and branch is running, and Google swaps
+  # that for a short-lived token, so there is no key to store or leak. Pull
+  # requests, other branches and other repositories are refused.
+  say "Letting the main branch on GitHub sign in"
+  local pool=(--location global --workload-identity-pool "$GITHUB_POOL") verb=create-oidc
+  gc iam workload-identity-pools describe "$GITHUB_POOL" --location global >/dev/null 2>&1 \
+    || gc iam workload-identity-pools create "$GITHUB_POOL" --location global --display-name "GitHub Actions"
+
+  local number; number="$(gc projects describe "$PROJECT_ID" --format 'value(projectNumber)')"
+  retry gc iam service-accounts add-iam-policy-binding "$DEPLOY_SA" --role roles/iam.workloadIdentityUser \
+    --member "principalSet://iam.googleapis.com/projects/${number}/locations/global/workloadIdentityPools/${GITHUB_POOL}/attribute.repository_id/${GITHUB_REPO_ID}" >/dev/null
+
+  # Last, because this is what turns automatic deploys on
+  gc iam workload-identity-pools providers describe "$GITHUB_PROVIDER" "${pool[@]}" >/dev/null 2>&1 && verb=update-oidc
+  gc iam workload-identity-pools providers "$verb" "$GITHUB_PROVIDER" "${pool[@]}" \
+    --issuer-uri https://token.actions.githubusercontent.com \
+    --attribute-mapping "google.subject=assertion.sub,attribute.repository_id=assertion.repository_id" \
+    --attribute-condition "assertion.repository_id == '${GITHUB_REPO_ID}' && assertion.ref == 'refs/heads/main' && assertion.event_name in ['push', 'workflow_dispatch']"
+
+  cat <<MSG
+
+AUTOMATIC DEPLOYS ARE ON. Wait 5 minutes for Google to apply the permissions,
+then start the first one: open
+https://github.com/Mrityun-G/GigEzee/actions/workflows/deploy.yml
+and click "Run workflow". After that, every merge to main deploys by itself.
+MSG
+}
+
+ci_api() {  # run by .github/workflows/deploy.yml, not by hand
+  # Changes only the code: settings, secrets and size stay as deploy_api left them
+  local now url
+  now="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(spec.template.spec.containers[0].image)')"
+  url="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')"
+  [ -n "$now" ] && [ -n "$url" ] || { echo "No ${SERVICE} in ${REGION}."; exit 1; }
+
+  # Named after the contents of backend/, so a change elsewhere doesn't
+  # restart the API
+  local tree; tree="$(git rev-parse HEAD:backend)"
+  local next="${IMAGE}:src-${tree:0:16}"
+  if [ "$now" = "$next" ]; then say "The API already runs this code"; return 0; fi
+
+  say "Building ${next}"
+  gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+  docker build -t "$next" backend
+  docker push "$next"
+
+  # If the new code can't start, Cloud Run leaves the old one running
+  say "Updating the API"
+  gc run services update "$SERVICE" --region "$REGION" --image "$next"
+
+  if api_ready "$url"; then say "The API is up"; return 0; fi
+  say "The API started but isn't healthy. Putting the previous code back"
+  gc run services update "$SERVICE" --region "$REGION" --image "$now"
+  if api_ready "$url"; then echo "The previous code is running again."; else echo "Still not healthy, so the cause may be the database or a setting, not this change."; fi
+  exit 1
+}
+
+api_ready() {  # api_ready URL: true once it answers, false after about a minute
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    curl -fsS --max-time 10 "$1/health/ready" >/dev/null && return 0
+    sleep "${READY_WAIT:-6}"
+  done
+  return 1
+}
+
+ci_websites() {  # run by .github/workflows/deploy.yml, after npm ci
+  (umask 077; gc secrets versions access latest --secret "$WEB_SECRET" > .env.production)
+  build_websites
+  say "Deploying"
+  npx -y "$FIREBASE_TOOLS" deploy --only hosting --project "$PROJECT_ID" --non-interactive
+}
+
 case "${1:-}" in
   setup|secrets|backend|backup|frontend|alerts|database) "$1" ;;
   copy-db) copy_db ;;
@@ -826,6 +966,9 @@ case "${1:-}" in
   retire-old) retire_old ;;
   switch-back) switch_back ;;
   move-files) move_files ;;
+  auto-deploy) auto_deploy ;;
+  ci-api) ci_api ;;
+  ci-websites) ci_websites ;;
   all) setup; secrets; backend; backup; frontend; alerts ;;
-  *) sed -n '2,29p' "$0"; exit 1 ;;
+  *) sed -n '2,32p' "$0"; exit 1 ;;
 esac

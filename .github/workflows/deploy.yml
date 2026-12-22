@@ -1,0 +1,112 @@
+# Deploys main to Google Cloud when a change is merged: the API to Cloud Run,
+# then both websites to Firebase Hosting. See docs/AUTO-DEPLOY.md.
+#
+# There is no Google key here or in GitHub's settings. Google trusts this
+# repository's main branch, once "deploy.sh auto-deploy" has been run.
+# Actions are pinned to exact commits because this job can deploy.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time, and never stop one half-way
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  REGION: asia-south1
+  PROVIDER: projects/157592341372/locations/global/workloadIdentityPools/github/providers/gigezee
+  DEPLOY_ACCOUNT: gigezee-deploy@gigezee-518310.iam.gserviceaccount.com
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ready: ${{ steps.google.outputs.ready }}
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      # The newest main, so running an old deploy again can't bring back old code
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - id: commit
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # Google answers invalid_target while the sign-in doesn't exist yet.
+      # Any other answer to this made-up token means it does.
+      - id: google
+        name: Are automatic deploys turned on?
+        run: |
+          answer="$(curl -sS --retry 3 https://sts.googleapis.com/v1/token \
+            --data-urlencode "audience=//iam.googleapis.com/${PROVIDER}" \
+            --data-urlencode "grant_type=urn:ietf:params:oauth:grant-type:token-exchange" \
+            --data-urlencode "requested_token_type=urn:ietf:params:oauth:token-type:access_token" \
+            --data-urlencode "scope=https://www.googleapis.com/auth/cloud-platform" \
+            --data-urlencode "subject_token_type=urn:ietf:params:oauth:token-type:jwt" \
+            --data-urlencode "subject_token=x.y.z")"
+          if grep -q '"invalid_target"' <<<"$answer"; then
+            echo "::notice::Nothing was deployed. Automatic deploys are off until 'bash deploy/gcp/deploy.sh auto-deploy' is run in Cloud Shell."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: check
+    if: needs.check.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: npm ci
+      - run: pip install -r backend/requirements.txt
+      - run: npm test
+
+  deploy:
+    needs: [check, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # lets this job prove to Google which repository it is
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.commit }}
+          persist-credentials: false
+      # No npm cache here: only the test job, which can't deploy, fills one
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ env.PROVIDER }}
+          service_account: ${{ env.DEPLOY_ACCOUNT }}
+      - name: API
+        run: bash deploy/gcp/deploy.sh ci-api
+      - name: Websites
+        run: bash deploy/gcp/deploy.sh ci-websites
