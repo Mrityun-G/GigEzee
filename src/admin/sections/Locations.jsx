@@ -121,6 +121,8 @@ export default function Locations({ section }) {
                     url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                     attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                     maxZoom={19}
+                    // OpenStreetMap blocks tiles requested without the site's address
+                    referrerPolicy="strict-origin-when-cross-origin"
                   />
                   <FitToPoints points={points} />
 
