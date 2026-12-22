@@ -10,9 +10,9 @@ moves as it is and the app's code doesn't change. Everything runs from
 |---|---|
 | Database (all tables, job photos and ID documents included) | **Moves to Cloud SQL** |
 | Profile photos and evidence files (Supabase Storage) | Stay for now |
-| "Continue with Google" sign-in (Supabase OAuth) | Stays for now |
+| "Continue with Google" sign-in (was Supabase OAuth) | **Already moved**: the website signs in with Firebase directly |
 
-**Keep the Supabase project running** until the last two have moved as well.
+**Keep the Supabase project running** until the photos and files have moved as well.
 
 ## What it costs
 

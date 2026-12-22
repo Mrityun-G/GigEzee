@@ -424,7 +424,7 @@ export const AuthScreen = () => {
           </div>
         </div>
 
-        {/* Google sign-in (Supabase OAuth) */}
+        {/* Google sign-in (Firebase) */}
         {!isSignup && (
           <>
             <button
