@@ -56,7 +56,8 @@ bash deploy/gcp/deploy.sh frontend
 
 ## Before closing Supabase
 
-1. "Continue with Google" on the website must have moved to Firebase.
+1. The live websites and Android apps must be builds in which "Continue with
+   Google" goes through Firebase (December 2026 or later).
 2. Run `move-files` once more. A phone that was open during the move can
    save an old photo link again, and this picks it up. It should end with
    "Every file the app uses is on Google Cloud Storage", apart from files

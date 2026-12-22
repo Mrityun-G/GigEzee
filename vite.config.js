@@ -46,8 +46,7 @@ export default defineConfig(({ command }) => ({
             'firebase/database',
             'firebase/storage'
           ],
-          map: ['leaflet', 'react-leaflet'],
-          supabase: ['@supabase/supabase-js']
+          map: ['leaflet', 'react-leaflet']
         }
       }
     }

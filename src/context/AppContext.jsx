@@ -31,7 +31,7 @@ import {
   EmailAuthProvider,
   deleteUser,
   GoogleAuthProvider,
-  signInWithCredential
+  signInWithPopup
 } from 'firebase/auth';
 
 import {
@@ -76,75 +76,6 @@ import {
   jobsToTimeRanges,
   toTimeRanges
 } from '../lib/schedule';
-
-import {
-  supabase,
-  isOAuthReturn,
-  oauthReturnError
-} from '../lib/supabase';
-
-// When this tab started a Google sign-in. Google redirects the tab away
-// and back, so sessionStorage survives the round trip while keeping the
-// customer and partner tabs' sign-ins apart. It is also what marks the
-// return: Supabase strips the tokens from the address bar as soon as its
-// client is created, so the URL can't be relied on past the first render.
-const GOOGLE_LOGIN_KEY = 'gigezee-google-login-started';
-const GOOGLE_LOGIN_MAX_MS = 10 * 60 * 1000;
-
-const markGoogleLoginStarted = () => {
-  const startedAt = String(Date.now());
-
-  try {
-    sessionStorage.setItem(GOOGLE_LOGIN_KEY, startedAt);
-  } catch {
-    // Without storage the return can't be recognised as ours
-  }
-
-  try {
-    // Backup for a return that lands outside this tab (the packaged app
-    // sends the user through the system browser and back by deep link)
-    localStorage.setItem(GOOGLE_LOGIN_KEY, startedAt);
-  } catch {
-    // Nothing to fall back on
-  }
-};
-
-const isFresh = (value) => {
-  const startedAt = Number(value);
-  return startedAt > 0 && Date.now() - startedAt < GOOGLE_LOGIN_MAX_MS;
-};
-
-const googleLoginPending = () => {
-  try {
-    if (isFresh(sessionStorage.getItem(GOOGLE_LOGIN_KEY))) {
-      return true;
-    }
-  } catch {
-    // Fall through to the shared note
-  }
-
-  // The shared note only counts on the page load Google actually returned
-  // to, so another tab reloading mid-sign-in doesn't claim it
-  if (!isOAuthReturn) {
-    return false;
-  }
-
-  try {
-    return isFresh(localStorage.getItem(GOOGLE_LOGIN_KEY));
-  } catch {
-    return false;
-  }
-};
-
-const clearGoogleLogin = () => {
-  try {
-    sessionStorage.removeItem(GOOGLE_LOGIN_KEY);
-    // Notes left in the old shared place by a previous build
-    localStorage.removeItem(GOOGLE_LOGIN_KEY);
-  } catch {
-    // Nothing to clear
-  }
-};
 
 // Which app this is, customer or partner (see lib/portal.js)
 export { PORTAL };
@@ -413,6 +344,39 @@ const authErrorMessage = (err) => {
   return err?.message || 'Something went wrong. Please try again.';
 };
 
+// Says what actually went wrong with "Continue with Google"
+const googleErrorMessage = (err) => {
+  switch (err?.code) {
+    case 'auth/popup-blocked':
+      return 'Your browser blocked the Google window. Allow pop-ups for GigEzee, then try again.';
+    case 'auth/unauthorized-domain':
+      return 'Google sign-in is not allowed on this web address yet. Please log in with your email and password.';
+    case 'auth/operation-not-allowed':
+    case 'auth/invalid-credential':
+    case 'auth/auth-domain-config-required':
+      return 'Google sign-in is not set up correctly. Please log in with your email and password.';
+    case 'auth/operation-not-supported-in-this-environment':
+      return "Google sign-in doesn't work in this browser. Open GigEzee in Chrome or Safari, or log in with your email and password.";
+    case 'auth/account-exists-with-different-credential':
+      return 'This email already has a GigEzee password. Please log in with your email and password.';
+    case 'auth/user-disabled':
+      return 'This account has been disabled. Please contact GigEzee support.';
+    case 'auth/network-request-failed':
+      return "Couldn't reach Google. Check your internet and try again.";
+    default:
+  }
+
+  if (err instanceof TypeError || /failed to fetch|networkerror/i.test(err?.message || '')) {
+    return "Couldn't reach the GigEzee server. Check your internet and try again in a minute.";
+  }
+
+  if (/Backend sync failed/.test(err?.message || '')) {
+    return "Signed in with Google, but your GigEzee account couldn't be loaded. Please try again.";
+  }
+
+  return 'Google sign-in failed. Please try again.';
+};
+
 // fetch() that tries again when the backend is briefly unreachable:
 // a network error, or 502/503/504 while the server restarts after a
 // deploy or wakes from sleep. Other responses are returned as they are.
@@ -508,16 +472,6 @@ export const AppProvider = ({ children }) => {
   const [authBooting, setAuthBooting] = useState(
     Boolean(isFirebaseConfigured && auth)
   );
-
-  // True while a Google sign-in started in this tab is still being finished,
-  // so the landing page isn't shown underneath it either
-  const [googleCompleting, setGoogleCompleting] = useState(() =>
-    googleLoginPending()
-  );
-
-  // A Google return is completed once, even across the remount that
-  // StrictMode uses to re-run effects in development
-  const googleCompletionRef = useRef(false);
 
 
   // =========================================================
@@ -2594,8 +2548,6 @@ const requestsRef = ref(db, requestPath);
       return false;
     }
 
-    await supabase.auth.signOut().catch(() => {});
-
     if (auth) {
       await signOut(auth).catch(() => {});
     }
@@ -3058,64 +3010,49 @@ const signIn = async (
 
 
   // =========================================================
-  // Google Sign-In (Supabase OAuth)
+  // Google Sign-In (Firebase)
   // =========================================================
 
-  // Step 1: note that a Google sign-in started, then go to Google
+  // Google opens in a pop-up and Firebase signs the person in directly.
+  // Accounts first made through the old Supabase redirect were already
+  // Firebase accounts, so the same Google login gives the same uid.
   const signInWithGoogle = async () => {
-    markGoogleLoginStarted();
-
-    setAuthLoading(true);
-
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: {
-        // Back to the same app (/ or /partner) the login started in
-        redirectTo: window.location.origin + window.location.pathname,
-        queryParams: { prompt: 'select_account' }
-      }
-    });
-
-    if (error) {
-      console.error('Google sign-in error:', error);
-      setAuthLoading(false);
-      showToast('Could not start Google sign-in. Please try again.');
-    }
-  };
-
-  // Step 2: Google sends the user back here with a Supabase session.
-  // The same Google login is used to sign in to Firebase, which the
-  // bookings, chat and live GPS data require.
-  const completeGoogleSignIn = async (session) => {
-    // Google returns to the app the login started in (/ or /partner)
     const targetRole = PORTAL;
-    clearGoogleLogin();
+
+    // Google refuses to sign anyone in inside an app's built-in browser
+    if (window.Capacitor?.isNativePlatform?.()) {
+      showToast('Google sign-in works on the GigEzee website. In the app, please log in with your email and password.');
+      return;
+    }
+
+    if (!isFirebaseConfigured || !auth) {
+      showToast('Google sign-in is not set up correctly. Please log in with your email and password.');
+      return;
+    }
 
     setAuthLoading(true);
     loginInProgressRef.current = true;
 
     try {
-      if (!session.provider_token) {
-        throw new Error('Google did not return an access token.');
-      }
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
 
-      if (!isFirebaseConfigured || !auth) {
-        throw new Error('Firebase is not configured.');
-      }
+      // Nothing may be awaited before this: browsers only allow a pop-up
+      // that opens straight from the tap
+      const credential = await signInWithPopup(auth, provider);
 
-      const credential = await signInWithCredential(
-        auth,
-        GoogleAuthProvider.credential(null, session.provider_token)
+      // An account that began with a password has no name or photo of its
+      // own in Firebase, only on the Google login linked to it
+      const googleUser = credential.user.providerData.find(
+        ({ providerId }) => providerId === GoogleAuthProvider.PROVIDER_ID
       );
-
-      const googleUser = session.user?.user_metadata || {};
 
       const backendUser = await syncUserWithBackend(
         credential.user,
         targetRole,
         {
-          name: googleUser.full_name || googleUser.name,
-          avatar: googleUser.avatar_url || googleUser.picture
+          name: googleUser?.displayName,
+          avatar: googleUser?.photoURL
         }
       );
 
@@ -3132,106 +3069,29 @@ const signIn = async (
       enterRole(targetRole);
 
       showToast(
-        `Welcome to GigEzee, ${backendUser?.name || googleUser.full_name || 'there'}!`
+        `Welcome to GigEzee, ${backendUser?.name || googleUser?.displayName || 'there'}!`
       );
     } catch (err) {
-      console.error('Google sign-in could not be completed:', err);
-
-      await supabase.auth.signOut().catch(() => {});
-
-      // Don't leave a half-finished Firebase login behind
-      if (auth) {
-        await signOut(auth).catch(() => {});
-      }
-
-      // Say what actually went wrong instead of a generic failure
-      const isServerUnreachable =
-        err instanceof TypeError ||
-        /failed to fetch|networkerror/i.test(err?.message || '');
-
-      let message = 'Google sign-in failed. Please try again.';
-
-      if (err?.code === 'auth/operation-not-allowed') {
-        message = 'Google sign-in is not enabled in Firebase. Enable Google under Firebase Authentication > Sign-in method.';
-      } else if (err?.code === 'auth/account-exists-with-different-credential') {
-        message = 'This email already has a GigEzee password. Please log in with your email and password.';
-      } else if (err?.code === 'auth/invalid-credential') {
-        message = 'Google sign-in is not set up correctly. Please log in with your email and password.';
-      } else if (isServerUnreachable) {
-        message = "Can't reach the GigEzee server. Make sure the backend is running, then try again.";
-      } else if (/Backend sync failed/.test(err?.message || '')) {
-        message = "Signed in with Google, but your GigEzee account couldn't be loaded. Please try again.";
-      }
-
-      showToast(message);
-
-      navigateTo(LOGIN_LINK_SCREENS[targetRole]);
-    } finally {
-      loginInProgressRef.current = false;
-      setAuthLoading(false);
-      setGoogleCompleting(false);
-
-      // Remove the OAuth tokens/code from the address bar
-      window.history.replaceState(null, '', window.location.pathname);
-    }
-  };
-
-  useEffect(() => {
-    // The user cancelled on Google's page
-    if (isOAuthReturn && oauthReturnError) {
-      clearGoogleLogin();
-      setGoogleCompleting(false);
-
-      window.history.replaceState(null, '', window.location.pathname);
-
-      if (oauthReturnError !== 'access_denied') {
-        showToast('Google sign-in failed. Please try again.');
-      }
-
-      return undefined;
-    }
-
-    // This tab never started a Google sign-in, so any Supabase session in
-    // storage belongs to something else and isn't finished here.
-    if (!googleLoginPending()) {
-      clearGoogleLogin();
-      setGoogleCompleting(false);
-      return undefined;
-    }
-
-    // The return isn't recognised from the address bar: Supabase clears the
-    // tokens out of it the moment its client is created, so a reload (or
-    // Vite's hot reload) between Google and this effect used to leave the
-    // Supabase session in storage with Firebase never signed in -- a partner
-    // stranded on the landing page. The per-tab note set in step 1 is the
-    // marker instead, so the sign-in still finishes on a later page load.
-    const handle = (session) => {
-      if (!session || googleCompletionRef.current || !googleLoginPending()) {
+      // They closed Google's window or tapped the button twice
+      if (
+        err?.code === 'auth/popup-closed-by-user' ||
+        err?.code === 'auth/cancelled-popup-request' ||
+        err?.code === 'auth/user-cancelled'
+      ) {
         return;
       }
 
-      googleCompletionRef.current = true;
-      setGoogleCompleting(true);
-      completeGoogleSignIn(session);
-    };
+      console.error('Google sign-in could not be completed:', err);
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session) {
-        handle(data.session);
-      } else if (!googleCompletionRef.current) {
-        // Came back without a session (abandoned sign-in): show the app
-        setGoogleCompleting(false);
-      }
-    });
+      // Don't leave a half-finished Firebase login behind
+      await signOut(auth).catch(() => {});
 
-    const { data } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
-        handle(session);
-      }
-    });
-
-    return () => data.subscription.unsubscribe();
-  }, []);
+      showToast(googleErrorMessage(err));
+    } finally {
+      loginInProgressRef.current = false;
+      setAuthLoading(false);
+    }
+  };
 
 
   // =========================================================
@@ -3239,9 +3099,6 @@ const signIn = async (
   // =========================================================
 
   const logout = async () => {
-
-    // Also end a Google (Supabase) session, if there is one
-    await supabase.auth.signOut().catch(() => {});
 
     if (
       isFirebaseConfigured &&
@@ -3328,8 +3185,6 @@ const signIn = async (
 
         throw err;
       }
-
-      await supabase.auth.signOut().catch(() => {});
 
       try {
         loginStorage().removeItem(LAST_ROLE_KEY);
@@ -5265,7 +5120,7 @@ return (
       authLoading,
 
       // The app is still working out who is logged in; show a splash
-      isBooting: authBooting || googleCompleting,
+      isBooting: authBooting,
 
       partnerKyc,
 
