@@ -19,8 +19,10 @@ It can be stopped and run again: files already moved are skipped.
 Files are named in the output by record ID only, never by link.
 """
 
+import os
 import sys
 import time
+import traceback
 import uuid
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -293,5 +295,31 @@ def main() -> int:
         return copy(session)
 
 
+def finish(run) -> None:
+    """
+    Run the step, and end the process with its result straight away.
+
+    Python normally takes every loaded library apart first. On Cloud Run
+    one of the compiled ones crashed there ("signal 11"), after the work was
+    done, and deploy.sh took that for a failed step. Nothing is left to
+    clean up by then: files are stored and rows committed one at a time.
+    """
+    code = 1
+
+    try:
+        code = run()
+    except SystemExit as stop:
+        if isinstance(stop.code, str):
+            print(stop.code, file=sys.stderr)
+        else:
+            code = stop.code or 0
+    except BaseException:
+        traceback.print_exc()
+    finally:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    finish(main)

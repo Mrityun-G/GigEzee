@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import uuid
 from datetime import datetime, timedelta
@@ -1339,6 +1340,32 @@ with TestSession() as s:
 for uid in ("stranger-uid", "ops-uid", "finance-uid"):
     set_avatar(uid, None)
 check("running it again finishes the job", run_copy() == 0 and row_of(GOOD).storage_backend == "GOOGLE")
+
+# On Cloud Run a library crashed while Python was shutting down, after the
+# check had passed, and the whole step counted as failed
+CRASHES_ON_EXIT = """
+import atexit, os, signal, sys
+sys.path.insert(0, ".")
+os.environ["DATABASE_URL"] = "postgresql://u:p@127.0.0.1:1/none"
+atexit.register(lambda: os.kill(os.getpid(), signal.SIGSEGV))
+from scripts.move_files import finish
+def run():
+    print("done")
+    {end}
+finish(run)
+"""
+
+
+def exit_of(end):
+    done = subprocess.run([sys.executable, "-c", CRASHES_ON_EXIT.replace("{end}", end)], capture_output=True, text=True,
+                          cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return done.returncode, done.stdout.strip(), done.stderr
+
+
+check("a crash while shutting down doesn't fail a step that worked", exit_of("return 0")[:2] == (0, "done"), exit_of("return 0"))
+check("...and a step that failed still says so",
+      [exit_of(end)[0] for end in ("return 1", "raise ValueError('bad')", "raise SystemExit('why')")] == [1, 1, 1]
+      and "bad" in exit_of("raise ValueError('bad')")[2] and "why" in exit_of("raise SystemExit('why')")[2])
 
 with TestSession() as s:
     kept = s.get(ServiceEvidence, GOOD)
