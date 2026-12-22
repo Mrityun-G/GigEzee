@@ -68,9 +68,8 @@ bash deploy/gcp/deploy.sh frontend
 
 ## Good to know
 
-- **Deleted files**: Google keeps a deleted file recoverable for 7 days
-  (soft delete), so files removed by the retention purge are gone for good
-  a week later. Supabase's copy of a moved file stays until Supabase is
+- **Deleted files**: evidence removed by the retention purge is deleted
+  from Google at once and can't be recovered. Supabase's copy of a moved file stays until Supabase is
   closed.
 - **If Google can't be reached** during an upload, evidence is kept in the
   database instead, as before.

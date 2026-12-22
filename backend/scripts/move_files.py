@@ -35,6 +35,9 @@ from app import evidence_store, google_storage  # noqa: E402
 from app.config import SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL  # noqa: E402
 from app.google_storage import AlreadyStored, GoogleStorageError  # noqa: E402
 
+# The public bucket for profile photos on Supabase
+OLD_PHOTOS = "profile-photos"
+
 ACCESS_WAIT_SECONDS = 420
 
 # This many failures in a row means something is down, not a bad file
@@ -56,6 +59,22 @@ def read_supabase(bucket: str, path: str) -> bytes:
             headers={"Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}", "apikey": SUPABASE_SERVICE_ROLE_KEY},
             timeout=120,
         )
+    except requests.RequestException as error:
+        raise CantCopy(f"Supabase didn't answer ({type(error).__name__})") from error
+
+    if response.status_code != 200:
+        raise CantCopy(f"Supabase answered {response.status_code}: {response.text[:120]}")
+
+    return response.content
+
+
+def read_public_photo(path: str) -> bytes:
+    """
+    Read without the server's key. People can set their own photo link, so
+    it may name any file: this way it only ever reaches what is public.
+    """
+    try:
+        response = requests.get(f"{supabase_base()}/storage/v1/object/public/{OLD_PHOTOS}/{quote(path)}", timeout=120)
     except requests.RequestException as error:
         raise CantCopy(f"Supabase didn't answer ({type(error).__name__})") from error
 
@@ -127,14 +146,18 @@ def copy_evidence(session) -> tuple:
 def copy_photos(session) -> tuple:
     from app.models.user import User
 
-    prefix = f"{supabase_base()}/storage/v1/object/public/"
+    prefix = f"{supabase_base()}/storage/v1/object/public/{OLD_PHOTOS}/"
     rows = session.query(User.id, User.avatar).filter(User.avatar.startswith(prefix, autoescape=True)).all()
     session.commit()
     print(f"Profile photos on Supabase: {len(rows)}", flush=True)
 
     def move(row) -> bool:
-        bucket, _, path = unquote(row.avatar[len(prefix):].split("?")[0]).partition("/")
-        data = read_supabase(bucket, path)
+        path = unquote(row.avatar[len(prefix):].split("?")[0])
+
+        if not all(part.strip(".") for part in path.split("/")) or "\\" in path:
+            raise CantCopy("its link isn't a normal photo link")
+
+        data = read_public_photo(path)
         content_type = evidence_store.sniff(data)
 
         # The browser used to write to this bucket itself, so it may hold
@@ -215,10 +238,10 @@ def try_buckets() -> None:
     evidence, photos = google_storage.EVIDENCE_BUCKET, google_storage.PHOTOS_BUCKET
 
     try:
-        link = google_storage.signed_upload(evidence, name, "video/mp4", 1024, 300)
+        link = google_storage.signed_upload(evidence, name, "check", "video/mp4", 1024, 300)
         expect("Uploading with a link", requests.put(link["url"], data=data, headers=link["headers"], timeout=30))
 
-        if google_storage.get(evidence, name) != data:
+        if google_storage.get_upload(evidence, name, "check", 1024) != data:
             raise GoogleStorageError("The test file came back different.")
 
         expect("Opening a signed link", requests.get(google_storage.signed_url(evidence, name, 300), timeout=30))

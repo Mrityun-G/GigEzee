@@ -35,6 +35,9 @@ EVIDENCE_BUCKET = (os.getenv("GCS_EVIDENCE_BUCKET") or "").strip()
 # Signing a link without a key file needs the full scope, not just storage
 SCOPES = ("https://www.googleapis.com/auth/cloud-platform",)
 
+# Marks a file sent straight from the app with the link it was sent with
+UPLOAD_TAG = "upload-id"
+
 FAILURES = (GoogleAPIError, GoogleAuthError, requests.RequestException)
 
 _lock = threading.Lock()
@@ -102,10 +105,33 @@ def put(bucket: str, path: str, data: bytes, content_type: str, cache_control: O
         raise GoogleStorageError(f"Google Cloud Storage refused the upload ({type(error).__name__}).") from error
 
 
-def get(bucket: str, path: str, max_bytes: Optional[int] = None) -> bytes:
-    """The file's bytes; no more than max_bytes + 1 of them when given."""
+def _tagged(bucket: str, path: str, upload_id: str):
+    """The file as it is now, if it was sent with that upload link."""
+    blob = client().bucket(bucket).get_blob(path, timeout=30)
+
+    if blob is None or (blob.metadata or {}).get(UPLOAD_TAG) != upload_id:
+        raise NotStored(f"{path} isn't stored, or was replaced.")
+
+    return blob
+
+
+def get(bucket: str, path: str) -> bytes:
     try:
-        return _blob(bucket, path).download_as_bytes(end=max_bytes, timeout=120)
+        return _blob(bucket, path).download_as_bytes(timeout=120)
+    except NotFound as error:
+        raise NotStored(f"{path} isn't stored.") from error
+    except FAILURES as error:
+        raise GoogleStorageError(f"Couldn't read from Google Cloud Storage ({type(error).__name__}).") from error
+
+
+def get_upload(bucket: str, path: str, upload_id: str, max_bytes: int) -> bytes:
+    """A file sent with signed_upload; no more than max_bytes + 1 of it."""
+    try:
+        blob = _tagged(bucket, path, upload_id)
+        # That exact version, should another upload land meanwhile
+        return blob.download_as_bytes(end=max_bytes, if_generation_match=blob.generation, timeout=120)
+    except PreconditionFailed as error:
+        raise NotStored(f"{path} was replaced.") from error
     except NotFound as error:
         raise NotStored(f"{path} isn't stored.") from error
     except FAILURES as error:
@@ -117,6 +143,17 @@ def remove(bucket: str, path: str) -> None:
     try:
         _blob(bucket, path).delete(timeout=30)
     except NotFound:
+        pass
+    except FAILURES as error:
+        raise GoogleStorageError(f"Google Cloud Storage refused the delete ({type(error).__name__}).") from error
+
+
+def remove_upload(bucket: str, path: str, upload_id: str) -> None:
+    """Delete a file sent with signed_upload, unless a newer one replaced it."""
+    try:
+        blob = _tagged(bucket, path, upload_id)
+        blob.delete(if_generation_match=blob.generation, timeout=30)
+    except (NotStored, NotFound, PreconditionFailed):
         pass
     except FAILURES as error:
         raise GoogleStorageError(f"Google Cloud Storage refused the delete ({type(error).__name__}).") from error
@@ -149,12 +186,14 @@ def signed_url(bucket: str, path: str, seconds: int) -> str:
     return _signed(bucket, path, seconds, method="GET")
 
 
-def signed_upload(bucket: str, path: str, content_type: str, max_bytes: int, seconds: int) -> dict:
+def signed_upload(bucket: str, path: str, upload_id: str, content_type: str, max_bytes: int, seconds: int) -> dict:
     """
     A link the app can send one file to, straight from the phone. Google
-    itself refuses a different type or anything over max_bytes.
+    itself refuses a different type or anything over max_bytes, and marks
+    the file with upload_id.
     """
-    headers = {"Content-Type": content_type, "x-goog-content-length-range": f"0,{max_bytes}"}
+    headers = {"Content-Type": content_type, "x-goog-content-length-range": f"0,{max_bytes}",
+               f"x-goog-meta-{UPLOAD_TAG}": upload_id}
     # generate_signed_url adds Host to the dictionary it is given
     url = _signed(bucket, path, seconds, method="PUT", headers=dict(headers))
     return {"url": url, "headers": headers}

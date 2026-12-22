@@ -236,10 +236,12 @@ HOLDING_FOLDER = "incoming"
 UPLOAD_LINK_SECONDS = 900
 
 
-def _holding_path(booking_id, user_id, upload_id: uuid.UUID) -> str:
+def _holding_path(booking_id, user_id) -> str:
     # Built from the booking and the caller, so an upload can only be
-    # claimed by the person who made it, for the job they made it for
-    return f"{HOLDING_FOLDER}/{booking_id}/{user_id}/{upload_id}"
+    # claimed by the person who made it, for the job they made it for. One
+    # place each: asking for many links can't fill the bucket, because
+    # every upload replaces the one before
+    return f"{HOLDING_FOLDER}/{booking_id}/{user_id}"
 
 
 def upload_link(booking_id, user_id, content_type: str) -> Optional[dict]:
@@ -247,17 +249,17 @@ def upload_link(booking_id, user_id, content_type: str) -> Optional[dict]:
     if backend() != GOOGLE:
         return None
 
-    upload_id = uuid.uuid4()
+    upload_id = str(uuid.uuid4())
 
     try:
         link = google_storage.signed_upload(
-            google_storage.EVIDENCE_BUCKET, _holding_path(booking_id, user_id, upload_id),
+            google_storage.EVIDENCE_BUCKET, _holding_path(booking_id, user_id), upload_id,
             content_type, MAX_VIDEO_BYTES, UPLOAD_LINK_SECONDS,
         )
     except google_storage.GoogleStorageError as error:
         raise StorageError("File storage didn't answer. Please try again.") from error
 
-    return {"upload_id": str(upload_id), "method": "PUT", **link}
+    return {"upload_id": upload_id, "method": "PUT", **link}
 
 
 def claim_upload(booking_id, user_id, upload_id: uuid.UUID) -> bytes:
@@ -266,8 +268,8 @@ def claim_upload(booking_id, user_id, upload_id: uuid.UUID) -> bytes:
         raise StorageError("The upload wasn't found. Please send the file again.")
 
     try:
-        return google_storage.get(google_storage.EVIDENCE_BUCKET,
-                                  _holding_path(booking_id, user_id, upload_id), MAX_VIDEO_BYTES)
+        return google_storage.get_upload(google_storage.EVIDENCE_BUCKET, _holding_path(booking_id, user_id),
+                                         str(upload_id), MAX_VIDEO_BYTES)
     except google_storage.NotStored as error:
         raise StorageError("The upload wasn't found. Please send the file again.") from error
     except google_storage.GoogleStorageError as error:
@@ -277,7 +279,7 @@ def claim_upload(booking_id, user_id, upload_id: uuid.UUID) -> bytes:
 def discard_upload(booking_id, user_id, upload_id: uuid.UUID) -> None:
     """Best effort: the holding folder empties itself after a day."""
     try:
-        google_storage.remove(google_storage.EVIDENCE_BUCKET, _holding_path(booking_id, user_id, upload_id))
+        google_storage.remove_upload(google_storage.EVIDENCE_BUCKET, _holding_path(booking_id, user_id), str(upload_id))
     except google_storage.GoogleStorageError as error:
         logger.warning("Couldn't empty the holding folder: %s", error)
 

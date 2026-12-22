@@ -559,11 +559,13 @@ buckets() {
 
   # Big videos come straight from the app with a link made for that one
   # file. The link is the permission, so any site may use one. Uploads never
-  # added to a job are deleted after a day.
-  printf '[{"origin":["*"],"method":["PUT"],"responseHeader":["Content-Type","x-goog-content-length-range"],"maxAgeSeconds":3600}]' > "$WORK/cors.json"
+  # added to a job are deleted after a day. No soft delete: replaced uploads
+  # would pile up (and be billed) for a week, and the retention purge should
+  # really delete.
+  printf '[{"origin":["*"],"method":["PUT"],"responseHeader":["Content-Type","x-goog-content-length-range","x-goog-meta-upload-id"],"maxAgeSeconds":3600}]' > "$WORK/cors.json"
   printf '{"rule":[{"action":{"type":"Delete"},"condition":{"age":1,"matchesPrefix":["incoming/"]}}]}' > "$WORK/incoming.json"
   gc storage buckets update "gs://${EVIDENCE_BUCKET}" \
-    --cors-file "$WORK/cors.json" --lifecycle-file "$WORK/incoming.json" >/dev/null
+    --cors-file "$WORK/cors.json" --lifecycle-file "$WORK/incoming.json" --clear-soft-delete >/dev/null
 
   local bucket
   for bucket in "$PHOTOS_BUCKET" "$EVIDENCE_BUCKET"; do
