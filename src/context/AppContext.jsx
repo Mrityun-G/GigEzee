@@ -41,6 +41,7 @@ import {
 } from '../lib/firebase';
 
 import { gstLines } from '../lib/tax';
+import { CLOSED_BOOKING_STATUSES, isClosedBooking, wasJobCancelled } from '../lib/orderStatus';
 
 import { authorizedFetch, authorizedFetchOrNull } from '../lib/authorizedFetch';
 import { PORTAL } from '../lib/portal';
@@ -172,11 +173,6 @@ const EMPTY_SERVICE = {
 
 // The booking date a fresh booking starts on: today, with no time picked
 const todayLabel = () => `Today ${new Date().getDate()}`;
-
-// A booking in one of these is over; nothing about it is still actionable.
-// (COMPLETED is deliberately absent: the member still owes a payment and a
-// rating after the work is done, so the request stays open to them.)
-const CLOSED_BOOKING_STATUSES = ['DECLINED', 'EXPIRED', 'CANCELLED', 'WITHDRAWN'];
 
 // Screens shown before login; a restored login moves past these
 const SIGNED_OUT_SCREENS = [
@@ -878,13 +874,15 @@ const finishActiveOrder = () => {
 // itself, straight away: the member has already been told why (a toast,
 // and a notification for a decline or no answer), and the order listener
 // has already sent the final status to the backend.
+// The same goes for a partner whose accepted job is cancelled, so its
+// steps don't stay on an open Jobs screen.
 // A paid job is not: it stays on Requests until the member taps "Finish
 // booking" (closeFinishedBooking), which saves it to their history first.
 useEffect(() => {
   if (
-    role !== 'member' ||
+    !['member', 'partner'].includes(role) ||
     !activeOrder.orderId ||
-    !CLOSED_BOOKING_STATUSES.includes(activeOrder.bookingStatus)
+    !isClosedBooking(activeOrder)
   ) {
     return undefined;
   }
@@ -1124,6 +1122,21 @@ const hasLiveRequest = Boolean(
               lastOrderSnapshotRef.current,
               val
             );
+          }
+
+          if (
+            roleRef.current === 'partner' &&
+            wasJobCancelled(lastOrderSnapshotRef.current, val)
+          ) {
+            const desc = `Your ${val.serviceTitle || 'service'} job was cancelled.`;
+
+            addNotification('partner', {
+              title: 'Job Cancelled',
+              desc,
+              screen: 'partner',
+              tab: 'jobs'
+            });
+            showToast(desc);
           }
 
           lastOrderSnapshotRef.current = {

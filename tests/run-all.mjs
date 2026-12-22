@@ -37,7 +37,8 @@ const steps = [
   ['13. Marketplace workflow tests', python, ['-W', 'ignore', 'tests/test_marketplace.py'], join(root, 'backend')],
   ['14. Security regression tests', python, ['-W', 'ignore', 'tests/test_security_regressions.py'], join(root, 'backend')],
   ['15. Security hardening tests', python, ['-W', 'ignore', 'tests/test_hardening.py'], join(root, 'backend')],
-  ['15. Job photo link tests', process.execPath, ['tests/photoLinks.test.mjs'], root]
+  ['15. Job photo link tests', process.execPath, ['tests/photoLinks.test.mjs'], root],
+  ['16. Arrival and cancelled job tests', process.execPath, ['tests/orderStatus.test.mjs'], root]
 ];
 
 // The server tests build their own throwaway database, but a few settings

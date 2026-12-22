@@ -10,6 +10,7 @@ import { useSecondsLeft } from '../lib/useSecondsLeft';
 import { relationLabel } from '../lib/bookFor';
 import { CustomerCodePanel } from '../components/CustomerCodePanel';
 import { safePhotoLink } from '../lib/repairPhoto';
+import { isPartnerAtDoor } from '../lib/orderStatus';
 
 export const LiveTrackingScreen = () => {
   const {
@@ -61,6 +62,8 @@ export const LiveTrackingScreen = () => {
   const isClosed = ['DECLINED', 'EXPIRED', 'CANCELLED', 'WITHDRAWN'].includes(
     activeOrder.bookingStatus
   );
+  // Arrival code accepted, work not started yet
+  const partnerAtDoor = isPartnerAtDoor(activeOrder);
   const canCancel = activeOrder.bookingStatus === 'PENDING';
   const [mapExpanded, setMapExpanded] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
@@ -145,9 +148,11 @@ export const LiveTrackingScreen = () => {
     },
     {
       id: 3,
-      title: 'Partner On the Way',
+      title: partnerAtDoor ? 'Partner Arrived' : 'Partner On the Way',
       time: activeOrder.currentStep === 3 ? 'Now' : '',
-      desc: liveEtaLabel
+      desc: partnerAtDoor
+        ? 'Arrival code verified. Work starts once they photograph the problem.'
+        : liveEtaLabel
         ? `${liveEtaLabel} • Share your arrival code once they reach you`
         : 'Share your arrival code once they reach you.'
     },
@@ -217,6 +222,8 @@ export const LiveTrackingScreen = () => {
                   ? 'Request cancelled'
                   : isClosed
                   ? 'Request not accepted'
+                  : partnerAtDoor
+                  ? `${helperName} has arrived!`
                   : activeOrder.currentStep === 3
                   ? `${helperName} is on the way!`
                   : activeOrder.currentStep === 4
@@ -230,6 +237,8 @@ export const LiveTrackingScreen = () => {
                   ? 'You cancelled this request. Book again whenever you are ready.'
                   : isClosed
                   ? `${helperName} couldn't take this booking. Please book another helper.`
+                  : partnerAtDoor
+                  ? 'Arrival code verified. Work starts once they photograph the problem.'
                   : activeOrder.currentStep === 3
                   ? (liveEtaMinutes != null
                     ? `Estimated arrival in ~${liveEtaMinutes} mins (live GPS)`
@@ -251,6 +260,8 @@ export const LiveTrackingScreen = () => {
                   ? 'Cancelled'
                   : isClosed
                   ? 'Closed'
+                  : partnerAtDoor
+                  ? 'Arrived'
                   : activeOrder.currentStep === 3
                   ? 'En Route'
                   : activeOrder.currentStep === 4
@@ -743,7 +754,9 @@ export const LiveTrackingScreen = () => {
                 </div>
                 <div className="flex flex-col">
                   <span className="text-xs font-bold text-white">
-                    {partnerLocation
+                    {partnerAtDoor
+                      ? `${helperName} is at your location`
+                      : partnerLocation
                       ? `${helperName} • Live GPS`
                       : activeOrder.currentStep < 3
                       ? 'Waiting for the partner to accept'
@@ -774,7 +787,9 @@ export const LiveTrackingScreen = () => {
                 <h3 className="text-sm font-bold text-[#0b1c30]">Timeline Progress</h3>
                 <p className="text-[11px] text-slate-500">Live status of your booking</p>
               </div>
-              {activeOrder.currentStep === 3 ? (
+              {partnerAtDoor ? (
+                <span className="text-[11px] font-bold text-slate-400">Waiting for work to start…</span>
+              ) : activeOrder.currentStep === 3 ? (
                 <span className="text-[11px] font-bold text-slate-400">Waiting for arrival code…</span>
               ) : activeOrder.currentStep === 4 ? (
                 <span className="text-[11px] font-bold text-slate-400">Waiting for completion code…</span>
