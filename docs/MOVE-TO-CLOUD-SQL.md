@@ -98,7 +98,7 @@ The API moved to Mumbai, so its address changed (`switch-db` prints it).
 
 1. **Websites:** `bash deploy/gcp/deploy.sh frontend`. `switch-db` has already
    put the new address in `.env.production`.
-2. **Vercel sites**, if still in use: set `VITE_BACKEND_URL` there and redeploy.
+2. **Vercel sites:** nothing to do. They redirect to the Google sites.
 3. **Razorpay** webhook: `https://<new API address>/payments/webhook`
 4. **Twilio** voice webhook: `https://<new API address>/ivr/twilio`. Also set
    `GIGEZEE_IVR_PUBLIC_URL` in `backend/.env`, then run `secrets` and `backend`.
