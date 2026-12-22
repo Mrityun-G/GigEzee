@@ -193,6 +193,36 @@ Do these only once the new API and sites work:
    running until they have.
 4. Then turn off the Render service and the Vercel projects.
 
+## 8. Alerts
+
+```bash
+bash deploy/gcp/deploy.sh alerts
+```
+
+Google then emails the account that ran it (the one signed in to Cloud
+Shell) when:
+
+- **The API is down.** Google opens `/health/ready` every minute from Asia,
+  Europe and the USA. If at least two of the three get no good answer for
+  about 3 minutes, it sends an email, and another when the API is back. This
+  covers the database too. When a deploy changes the API's address, `backend`
+  and `switch-db` move the check to the new one.
+- **Costs grow.** The budget is Rs 8,000 a month for this project. Emails go
+  out at 50%, 90% and 100% of it, and when Google expects the month to end
+  above it. Free trial credit is ignored, so these are the real costs even
+  while the credit pays them. **A budget only warns; it doesn't stop
+  anything**, and costs can take a day to show up in it.
+
+To change who gets them, or the budget, run it again with the new values:
+
+```bash
+ALERT_EMAIL=one@example.com,two@example.com bash deploy/gcp/deploy.sh alerts
+BUDGET_AMOUNT=10000INR bash deploy/gcp/deploy.sh alerts
+```
+
+The account needs to be an administrator of the billing account to set the
+budget. The number of checks is well inside Google's free amount.
+
 ## Troubleshooting
 
 - **`hosting:sites:create` fails with 404 "Requested entity was not

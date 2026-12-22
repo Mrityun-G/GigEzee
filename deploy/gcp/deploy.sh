@@ -7,6 +7,7 @@
 #   bash deploy/gcp/deploy.sh backend    # build the API image, deploy Cloud Run
 #   bash deploy/gcp/deploy.sh backup     # daily database backup job
 #   bash deploy/gcp/deploy.sh frontend   # customer app + admin portal on Firebase Hosting
+#   bash deploy/gcp/deploy.sh alerts     # emails when the API is down or costs grow
 #   bash deploy/gcp/deploy.sh all        # all of the above, in that order
 #
 # Moving the database from Supabase to Cloud SQL (docs/MOVE-TO-CLOUD-SQL.md):
@@ -30,6 +31,9 @@
 #   DB_INSTANCE=gigezee-db
 #   ENV_FILE=backend/.env      the backend settings, same names as on Render
 #   SERVICE=gigezee-api
+#   ALERT_EMAIL                who the alerts go to, separated by commas. By
+#                              default, the account running the alerts step.
+#   BUDGET_AMOUNT=8000INR      a month, in the billing account's currency
 
 set -euo pipefail
 
@@ -62,6 +66,9 @@ BUILD_BUCKET="${PROJECT_ID}-gigezee-build"
 BACKUP_JOB="gigezee-backup"
 BACKUP_BUCKET="${PROJECT_ID}-gigezee-backups"
 ADMIN_SITE="${PROJECT_ID}-admin"
+UPTIME_CHECK="GigEzee API"
+DOWN_POLICY="GigEzee API is down"
+BUDGET_NAME="GigEzee monthly budget"
 MOVE_JOB="gigezee-move-db"
 SUPABASE_SECRET="gigezee-move-supabase-url"
 CLOUDSQL_SECRET="gigezee-move-cloudsql-url"
@@ -209,6 +216,8 @@ deploy_api() {  # needs split_env and build_image first
   local url; url="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')"
   say "API is at $url"
   curl -fsS "$url/health/ready" && echo || echo "  /health/ready did not answer yet; check: gcloud run services logs read $SERVICE --region $REGION --project $PROJECT_ID"
+  # The address changes with the region, so the downtime check has to follow
+  follow_api || echo "  The downtime alert was not updated. Run: bash deploy/gcp/deploy.sh alerts"
 }
 
 # --------------------------------------------------------------------------
@@ -340,6 +349,172 @@ Add both to ALLOWED_ORIGINS in ${ENV_FILE} and run the secrets and backend
 steps again, and add both to Firebase Authentication -> Settings ->
 Authorized domains of the project your app signs in with.
 EOF
+}
+
+# --------------------------------------------------------------------------
+# Alerts: emails when the API stops answering, and when costs grow
+# --------------------------------------------------------------------------
+alerts() {
+  say "Turning on the monitoring and budget APIs"
+  gc services enable monitoring.googleapis.com cloudbilling.googleapis.com billingbudgets.googleapis.com
+
+  local emails="${ALERT_EMAIL:-$(gcloud config get-value account 2>/dev/null)}" email channel channels=""
+  case "$emails" in *@*) ;; *) echo "Set ALERT_EMAIL to the address the alerts should go to."; exit 1 ;; esac
+  for email in ${emails//,/ }; do
+    channel="$(alert_channel "$email")"
+    channels+="${channels:+,}${channel}"
+  done
+
+  say "Downtime alert"
+  local before; before="$(down_policy)"
+  watch_api "$channels"
+
+  say "Monthly budget"
+  budget "$channels"
+
+  echo
+  echo "Alerts are on."
+  # Without ALERT_EMAIL, running this again leaves the recipients as they were
+  if [ -z "$before" ] || [ -n "${ALERT_EMAIL:-}" ]; then
+    echo "Google emails ${emails} when the API is down, and when costs grow."
+  fi
+  echo "See them at https://console.cloud.google.com/monitoring/alerting?project=${PROJECT_ID}"
+  echo "and https://console.cloud.google.com/billing/budgets?project=${PROJECT_ID}"
+}
+
+alert_channel() {  # alert_channel EMAIL: prints the channel's name, making it if needed
+  local list name
+  list="$(gc beta monitoring channels list --format 'value(name,type,labels.email_address)')" || return 1
+  name="$(awk -F'\t' -v e="$1" '$2 == "email" && $3 == e && !n++ {print $1}' <<<"$list")"
+  [ -n "$name" ] || name="$(gc beta monitoring channels create --type email \
+    --display-name "GigEzee alerts" --channel-labels "email_address=$1" --format 'value(name)')" || return 1
+  echo "$name"
+}
+
+down_policy() {  # prints the downtime alert's name; empty before the alerts step
+  local list
+  list="$(gc monitoring policies list --format 'value(name,displayName)' 2>/dev/null)" || return 1
+  awk -F'\t' -v d="$DOWN_POLICY" '$2 == d && !n++ {print $1}' <<<"$list"
+}
+
+uptime_checks() {  # prints NAME<tab>HOST for each check this script made
+  local list
+  list="$(gc monitoring uptime list-configs --format 'value(name,displayName,monitoredResource.labels.host)')" || return 1
+  awk -F'\t' -v d="$UPTIME_CHECK" '$2 == d {print $1 "\t" $3}' <<<"$list"
+}
+
+follow_api() {  # after a deploy: does nothing until the alerts step has been run
+  local on; on="$(gc services list --enabled --format 'value(config.name)')" || return 1
+  grep -qx monitoring.googleapis.com <<<"$on" || return 0
+  local policy; policy="$(down_policy)" || return 1
+  [ -n "$policy" ] || return 0
+  say "Pointing the downtime alert at this address"
+  watch_api ""
+}
+
+watch_api() {  # watch_api CHANNELS: check the API's current address, and alert on it
+  # Called from `||`, where set -e is off: check each step by hand
+  local url host checks check policy old to="$1"
+  url="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')" || return 1
+  host="${url#https://}"
+  [ -n "$host" ] || { echo "The API has no address yet; run the backend step first."; return 1; }
+
+  # /health/ready also asks the database, so a database outage counts too.
+  # Three places a minute is about 130,000 checks a month; 1 million are free.
+  checks="$(uptime_checks)" || return 1
+  if ! cut -f2 <<<"$checks" | grep -qxF "$host"; then
+    gc monitoring uptime create "$UPTIME_CHECK" \
+      --resource-type uptime-url --resource-labels "host=${host},project_id=${PROJECT_ID}" \
+      --protocol https --port 443 --path /health/ready --validate-ssl true \
+      --period 1 --timeout 10 --regions asia-pacific,europe,usa-oregon >/dev/null || return 1
+    checks="$(uptime_checks)" || return 1
+  fi
+  check="$(awk -F'\t' -v h="$host" '$2 == h && !n++ {print $1}' <<<"$checks")"
+  [ -n "$check" ] || { echo "The uptime check for ${host} was not found."; return 1; }
+
+  # Down means at least two of the three places get no good answer for 3
+  # minutes, so one slow reply doesn't send an email
+  cat > "$WORK/policy.json" <<JSON
+{
+  "displayName": "${DOWN_POLICY}",
+  "combiner": "OR",
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "The GigEzee API or its database is not answering, so the apps and websites won't work.\n\nLogs: https://console.cloud.google.com/run?project=${PROJECT_ID}"
+  },
+  "conditions": [{
+    "displayName": "https://${host}/health/ready is failing",
+    "conditionThreshold": {
+      "filter": "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id=\"${check##*/}\" AND resource.type=\"uptime_url\"",
+      "aggregations": [{
+        "alignmentPeriod": "1200s",
+        "perSeriesAligner": "ALIGN_NEXT_OLDER",
+        "crossSeriesReducer": "REDUCE_COUNT_FALSE",
+        "groupByFields": ["resource.label.*"]
+      }],
+      "comparison": "COMPARISON_GT",
+      "thresholdValue": 1,
+      "duration": "180s",
+      "trigger": {"count": 1}
+    }
+  }]
+}
+JSON
+  policy="$(down_policy)" || return 1
+  if [ -n "$policy" ]; then
+    # The update replaces the whole alert, so pass on who it emails now,
+    # unless a new address was asked for
+    if [ -z "$to" ] || [ -z "${ALERT_EMAIL:-}" ]; then
+      to="$(gc monitoring policies describe "$policy" --format 'value(notificationChannels.list(separator=","))')" || return 1
+    fi
+    gc monitoring policies update "$policy" --policy-from-file "$WORK/policy.json" \
+      ${to:+--set-notification-channels "$to"} >/dev/null || return 1
+  else
+    gc monitoring policies create --policy-from-file "$WORK/policy.json" --notification-channels "$to" >/dev/null || return 1
+  fi
+
+  # Checks on addresses the API has left, now that no alert uses them
+  while read -r old; do
+    [ -z "$old" ] || gc monitoring uptime delete "$old" >/dev/null || return 1
+  done < <(awk -F'\t' -v c="$check" '$1 != c {print $1}' <<<"$checks")
+  echo "  Checking https://${host}/health/ready every minute"
+}
+
+budget() {  # budget CHANNELS
+  local account list name
+  account="$(gcloud billing projects describe "$PROJECT_ID" --format 'value(billingAccountName)')"
+  account="${account#billingAccounts/}"
+  [ -n "$account" ] || { echo "${PROJECT_ID} has no billing account, so there is nothing to budget."; return 1; }
+
+  list="$(gc billing budgets list --billing-account "$account" --format 'value(name,displayName)')"
+  name="$(awk -F'\t' -v d="$BUDGET_NAME" '$2 == d && !n++ {print $1}' <<<"$list")"
+
+  if [ -z "$name" ]; then
+    # Credits are left out: with them, the free trial would make the cost
+    # look like zero until the day it ends. The channels replace Google's
+    # own emails to the billing admins, which would arrive as duplicates.
+    gc billing budgets create --billing-account "$account" --display-name "$BUDGET_NAME" \
+      --budget-amount "${BUDGET_AMOUNT:-8000INR}" --calendar-period month \
+      --filter-projects "projects/${PROJECT_ID}" \
+      --credit-types-treatment exclude-all-credits \
+      --threshold-rule percent=0.5 --threshold-rule percent=0.9 --threshold-rule percent=1.0 \
+      --threshold-rule percent=1.0,basis=forecasted-spend \
+      --notifications-rule-monitoring-notification-channels "$1" \
+      --disable-default-iam-recipients >/dev/null
+    echo "  ${BUDGET_AMOUNT:-8000INR} a month"
+    return 0
+  fi
+
+  # Running this again only changes what was asked for
+  local change=()
+  [ -z "${BUDGET_AMOUNT:-}" ] || change+=(--budget-amount "$BUDGET_AMOUNT")
+  [ -z "${ALERT_EMAIL:-}" ] || change+=(--notifications-rule-monitoring-notification-channels "$1")
+  if [ "${#change[@]}" -gt 0 ]; then
+    gc billing budgets update "$name" "${change[@]}" >/dev/null
+    echo "  Updated"
+  else
+    echo "  Already set up"
+  fi
 }
 
 # --------------------------------------------------------------------------
@@ -645,12 +820,12 @@ MSG
 }
 
 case "${1:-}" in
-  setup|secrets|backend|backup|frontend|database) "$1" ;;
+  setup|secrets|backend|backup|frontend|alerts|database) "$1" ;;
   copy-db) copy_db ;;
   switch-db) switch_db ;;
   retire-old) retire_old ;;
   switch-back) switch_back ;;
   move-files) move_files ;;
-  all) setup; secrets; backend; backup; frontend ;;
-  *) sed -n '2,28p' "$0"; exit 1 ;;
+  all) setup; secrets; backend; backup; frontend; alerts ;;
+  *) sed -n '2,29p' "$0"; exit 1 ;;
 esac
