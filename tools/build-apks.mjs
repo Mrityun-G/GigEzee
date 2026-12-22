@@ -8,7 +8,7 @@
 //
 // They land in apks/ as gigezee-member.apk and gigezee-partner.apk.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const strings = join(root, 'android/app/src/main/res/values/strings.xml');
 const builtApk = join(root, 'android/app/build/outputs/apk/debug/app-debug.apk');
 const outDir = join(root, 'apks');
+const firebaseSettings = join(root, 'android/app/google-services.json');
 
 // This machine on the Wi-Fi, so a phone can reach the backend here
 const lanIp = () => {
@@ -71,6 +72,13 @@ mkdirSync(outDir, { recursive: true });
 console.log(`\nBoth apps will talk to: ${backend}`);
 if (backend.startsWith('http://')) {
   console.log('A phone can only reach that while it is on the same Wi-Fi.\n');
+}
+
+if (existsSync(firebaseSettings)) {
+  console.log('Crash reports: on (Firebase Crashlytics).');
+} else {
+  console.log('Crash reports: OFF. android/app/google-services.json is missing;');
+  console.log('docs/ANDROID-CRASH-REPORTS.md says where to get it.');
 }
 
 try {

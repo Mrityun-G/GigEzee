@@ -1,14 +1,18 @@
 import { auth } from './firebase';
 import { BACKEND_URL } from './authorizedFetch';
 import { isChunkLoadError } from './chunkReload';
+import { sendToCrashlytics, startCrashlytics } from './crashlytics';
+import { PORTAL } from './portal';
 
 // Crash reporting.
 //
 // The app had none: a render error showed a white screen and nobody
-// found out. Reports go to GigEzee's own backend rather than a third
-// party, so no customer data leaves our infrastructure. The backend
-// groups repeats and keeps them in client_errors, and the admin console
-// reads them at /admin/client-errors.
+// found out. Reports go to GigEzee's own backend, which groups repeats and
+// keeps them in client_errors; the admin console reads them at
+// /admin/client-errors. Only that copy is linked to an account.
+//
+// The Android apps also send them to Firebase Crashlytics, without the
+// account; see crashlytics.js.
 //
 // Set VITE_SENTRY_DSN to also forward to Sentry; see sendToSentry below.
 
@@ -75,6 +79,10 @@ export const reportError = async (error, source = 'window') => {
     if (import.meta.env.DEV) {
       console.error(`[tracked ${source}]`, error);
     }
+
+    // First, and not waited for: Crashlytics keeps a report made offline
+    // and sends it later, while the request below just fails
+    sendToCrashlytics(payload);
 
     const headers = { 'Content-Type': 'application/json' };
 
@@ -143,6 +151,8 @@ const sendToSentry = (payload) => {
 // rendering, and rejected promises nobody handled.
 export const startErrorTracking = () => {
   if (typeof window === 'undefined') return;
+
+  startCrashlytics(PORTAL);
 
   window.addEventListener('error', (event) => {
     reportError(event.error || new Error(event.message), 'window');
