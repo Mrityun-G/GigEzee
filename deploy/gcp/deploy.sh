@@ -9,23 +9,48 @@
 #   bash deploy/gcp/deploy.sh frontend   # customer app + admin portal on Firebase Hosting
 #   bash deploy/gcp/deploy.sh all        # all of the above, in that order
 #
+# Moving the database from Supabase to Cloud SQL (docs/MOVE-TO-CLOUD-SQL.md):
+#   bash deploy/gcp/deploy.sh database     # once: create the Cloud SQL database (billed monthly)
+#   bash deploy/gcp/deploy.sh copy-db      # practice copy; the app stays on Supabase
+#   bash deploy/gcp/deploy.sh switch-db    # the real move: copy, then switch the API over
+#   bash deploy/gcp/deploy.sh retire-old   # remove the API and backup job left in the old region
+#   bash deploy/gcp/deploy.sh switch-back  # undo switch-db
+#
 # Settings (environment variables, defaults shown):
 #   PROJECT_ID=gigezee-518310
-#   REGION=australia-southeast1  Sydney, next to the Supabase database.
-#                                Switch to asia-south1 (Mumbai) once the
-#                                database moves; see "Pick the region".
+#   REGION                     where the API runs. By default, next to the
+#                              database DATABASE_URL names: the Cloud SQL
+#                              region, or Sydney while it's on Supabase.
+#   DB_REGION=asia-south1      Mumbai. Can't be changed once created.
+#   DB_TIER=db-f1-micro        the Cloud SQL size. Can be changed later.
+#   DB_INSTANCE=gigezee-db
 #   ENV_FILE=backend/.env      the backend settings, same names as on Render
 #   SERVICE=gigezee-api
 
 set -euo pipefail
 
 PROJECT_ID="${PROJECT_ID:-gigezee-518310}"
-REGION="${REGION:-australia-southeast1}"
 ENV_FILE="${ENV_FILE:-backend/.env}"
 SERVICE="${SERVICE:-gigezee-api}"
+SUPABASE_REGION="australia-southeast1"
+DB_REGION="${DB_REGION:-asia-south1}"
+DB_TIER="${DB_TIER:-db-f1-micro}"
+DB_INSTANCE="${DB_INSTANCE:-gigezee-db}"
+DB_NAME="gigezee"
+DB_USER="gigezee"
+
+# project:region:instance from a Cloud SQL DATABASE_URL; empty on Supabase
+env_connection() {
+  { grep -E '^[[:space:]]*(export[[:space:]]+)?DATABASE_URL[[:space:]]*=' "$ENV_FILE" 2>/dev/null || true; } \
+    | sed -n 's#.*/cloudsql/\([a-z0-9:.-]*\).*#\1#p' | tail -n 1
+}
+CONNECTION="$(env_connection)"
+if [ -z "${REGION:-}" ]; then
+  REGION="$SUPABASE_REGION"
+  [ -z "$CONNECTION" ] || REGION="$(echo "$CONNECTION" | cut -d: -f2)"
+fi
 
 AR_REPO="gigezee"
-IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/api"
 API_SA="gigezee-api@${PROJECT_ID}.iam.gserviceaccount.com"
 BACKUP_SA="gigezee-backup@${PROJECT_ID}.iam.gserviceaccount.com"
 BUILD_SA="gigezee-build@${PROJECT_ID}.iam.gserviceaccount.com"
@@ -33,6 +58,11 @@ BUILD_BUCKET="${PROJECT_ID}-gigezee-build"
 BACKUP_JOB="gigezee-backup"
 BACKUP_BUCKET="${PROJECT_ID}-gigezee-backups"
 ADMIN_SITE="${PROJECT_ID}-admin"
+MOVE_JOB="gigezee-move-db"
+SUPABASE_SECRET="gigezee-move-supabase-url"
+CLOUDSQL_SECRET="gigezee-move-cloudsql-url"
+use_region() { REGION="$1"; IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/api"; }
+use_region "$REGION"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -90,7 +120,11 @@ setup() {
 
 # --------------------------------------------------------------------------
 put_secret() {  # put_secret KEY FILE SERVICE_ACCOUNT
-  local name; name="$(secret_name "$1")"
+  store_secret "$(secret_name "$1")" "$2" "$3"
+}
+
+store_secret() {  # store_secret SECRET_NAME FILE SERVICE_ACCOUNT
+  local name="$1"
 
   gc secrets describe "$name" >/dev/null 2>&1 \
     || gc secrets create "$name" --replication-policy automatic >/dev/null
@@ -128,23 +162,28 @@ secret_flags() {  # KEY=secret:latest,... for every secret in the env file
 }
 
 # --------------------------------------------------------------------------
-backend() {
-  split_env
-  local tag; tag="$(git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d%H%M%S)"
+build_image() {  # sets TAG
+  TAG="$(git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d%H%M%S)"
 
-  say "Building ${IMAGE}:${tag} with Cloud Build"
+  say "Building ${IMAGE}:${TAG} with Cloud Build"
   gc builds submit backend --region "$REGION" \
     --config deploy/gcp/cloudbuild.yaml \
-    --substitutions "_IMAGE=${IMAGE}:${tag}" \
+    --substitutions "_IMAGE=${IMAGE}:${TAG}" \
     --service-account "projects/${PROJECT_ID}/serviceAccounts/${BUILD_SA}" \
     --gcs-source-staging-dir "gs://${BUILD_BUCKET}/source"
+}
 
+backend() {
+  split_env
+  build_image
+
+  local sql=(); [ -z "$CONNECTION" ] || sql=(--set-cloudsql-instances "$CONNECTION")
   say "Deploying ${SERVICE} to Cloud Run (${REGION})"
   # One instance, CPU always on: the escalation sweeper is a background
   # thread, and the rate limits are kept in memory (see the guide before
   # raising --max-instances). 32 MiB is Cloud Run's request limit.
   gc run deploy "$SERVICE" \
-    --image "${IMAGE}:${tag}" \
+    --image "${IMAGE}:${TAG}" \
     --region "$REGION" \
     --service-account "$API_SA" \
     --allow-unauthenticated \
@@ -154,6 +193,7 @@ backend() {
     --no-cpu-throttling --cpu-boost \
     --concurrency 80 --timeout 300 \
     --env-vars-file "$WORK/env/env.yaml" \
+    "${sql[@]}" \
     --set-secrets "$(secret_flags)"
 
   local url; url="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')"
@@ -186,6 +226,7 @@ backup() {
   local secrets_list="DATABASE_URL=$(secret_name DATABASE_URL):latest"
   secrets_list+=",GIGEZEE_BACKUP_KEY=$(secret_name GIGEZEE_BACKUP_KEY):latest"
 
+  local sql=(); [ -z "$CONNECTION" ] || sql=(--set-cloudsql-instances "$CONNECTION")
   say "Cloud Run job ${BACKUP_JOB}"
   # The bucket is mounted at /data, so the script's own --keep rotation works
   local verb=create volume=(--add-volume "name=backups,type=cloud-storage,bucket=${BACKUP_BUCKET}"
@@ -200,6 +241,7 @@ backup() {
     --command python \
     --args "scripts/backup_database.py,--format,sql,--out,/data/backups,--keep,${GIGEZEE_BACKUP_KEEP:-14}" \
     --set-secrets "$secrets_list" \
+    "${sql[@]}" \
     "${volume[@]}" \
     --cpu 1 --memory 1Gi --task-timeout 30m --max-retries 1
 
@@ -290,8 +332,203 @@ Authorized domains of the project your app signs in with.
 EOF
 }
 
+# --------------------------------------------------------------------------
+# Moving the database from Supabase to Cloud SQL
+# --------------------------------------------------------------------------
+db_connection_name() { echo "${PROJECT_ID}:${DB_REGION}:${DB_INSTANCE}"; }
+
+need_supabase() {
+  [ -z "$CONNECTION" ] || { echo "$ENV_FILE already points at Cloud SQL (${CONNECTION}), so the data has been moved."
+    echo "If switch-db stopped before the API was back, run these: secrets, backend, backup."; exit 1; }
+}
+
+need_cloudsql_secret() {
+  gc secrets describe "$CLOUDSQL_SECRET" >/dev/null 2>&1 \
+    || { echo "No Cloud SQL database yet. Run: bash deploy/gcp/deploy.sh database"; exit 1; }
+}
+
+database() {
+  say "Turning on the Cloud SQL API"
+  gc services enable sqladmin.googleapis.com
+
+  if gc sql instances describe "$DB_INSTANCE" >/dev/null 2>&1; then
+    local at; at="$(gc sql instances describe "$DB_INSTANCE" --format 'value(region)')"
+    [ "$at" = "$DB_REGION" ] || { echo "$DB_INSTANCE already exists in ${at}, not ${DB_REGION}. Set DB_REGION=${at}, or delete it first."; exit 1; }
+    say "Cloud SQL ${DB_INSTANCE} already exists"
+  else
+    say "Creating Cloud SQL ${DB_INSTANCE} (${DB_TIER}, ${DB_REGION}). This takes about 10 minutes, and billing starts now"
+    # The public address accepts nobody: no networks are authorised, so the
+    # only way in is Google's own proxy, which checks IAM
+    gc sql instances create "$DB_INSTANCE" \
+      --database-version POSTGRES_17 --edition enterprise \
+      --tier "$DB_TIER" --region "$DB_REGION" --availability-type zonal \
+      --storage-type SSD --storage-size 10GB --storage-auto-increase \
+      --ssl-mode ENCRYPTED_ONLY \
+      --backup-start-time 20:30 --retained-backups-count 7 \
+      --enable-point-in-time-recovery --retained-transaction-log-days 7 \
+      --deletion-protection --timeout unlimited
+  fi
+
+  say "Database and user"
+  gc sql databases describe "$DB_NAME" --instance "$DB_INSTANCE" >/dev/null 2>&1 \
+    || gc sql databases create "$DB_NAME" --instance "$DB_INSTANCE"
+
+  # The password is made here and only ever kept in Secret Manager. The
+  # flags file keeps it off the command line.
+  if ! gc secrets describe "$CLOUDSQL_SECRET" >/dev/null 2>&1; then
+    local password; password="$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+    (umask 077
+     printf -- '--password: "%s"\n' "$password" > "$WORK/user.yaml"
+     printf 'postgresql://%s:%s@/%s?host=/cloudsql/%s' "$DB_USER" "$password" "$DB_NAME" "$(db_connection_name)" > "$WORK/cloudsql-url")
+    if gc sql users list --instance "$DB_INSTANCE" --format 'value(name)' | grep -qx "$DB_USER"; then
+      gc sql users set-password "$DB_USER" --instance "$DB_INSTANCE" --flags-file "$WORK/user.yaml" >/dev/null
+    else
+      gc sql users create "$DB_USER" --instance "$DB_INSTANCE" --flags-file "$WORK/user.yaml" >/dev/null
+    fi
+    store_secret "$CLOUDSQL_SECRET" "$WORK/cloudsql-url" "$BACKUP_SA"
+  fi
+
+  say "Letting the API and the backup job connect"
+  local sa
+  for sa in "$API_SA" "$BACKUP_SA"; do
+    retry gc projects add-iam-policy-binding "$PROJECT_ID" \
+      --member "serviceAccount:$sa" --role roles/cloudsql.client --condition None >/dev/null
+  done
+
+  echo
+  echo "The database is ready. The app still uses Supabase."
+  echo "Next, a practice copy: bash deploy/gcp/deploy.sh copy-db"
+}
+
+move_job() {  # move_job trial|final|unfreeze; needs IMAGE and TAG
+  # Called from `if` and `||`, where set -e is off: check each step by hand.
+  # Runs as the backup account, which may already read the database
+  gc run jobs deploy "$MOVE_JOB" \
+    --image "${IMAGE}:${TAG}" --region "$DB_REGION" \
+    --service-account "$BACKUP_SA" \
+    --command python --args "scripts/move_database.py,$1" \
+    --set-secrets "SOURCE_DATABASE_URL=${SUPABASE_SECRET}:latest,TARGET_DATABASE_URL=${CLOUDSQL_SECRET}:latest" \
+    --set-cloudsql-instances "$(db_connection_name)" \
+    --cpu 1 --memory 2Gi --task-timeout 60m --max-retries 0 || return 1
+
+  local ok=0
+  gc run jobs execute "$MOVE_JOB" --region "$DB_REGION" --wait || ok=1
+
+  # Logs can take a moment to arrive
+  sleep 10
+  local execution; execution="$(gc run jobs executions list --job "$MOVE_JOB" --region "$DB_REGION" --limit 1 --format 'value(metadata.name)' || true)"
+  gc logging read "resource.type=cloud_run_job AND labels.\"run.googleapis.com/execution_name\"=\"${execution##*/}\"" \
+    --limit 200 --order asc --format 'value(textPayload)' || true
+  return "$ok"
+}
+
+prepare_move() {
+  need_supabase
+  need_cloudsql_secret
+  split_env
+  # Images and jobs go next to the new database
+  use_region "$DB_REGION"
+  setup
+  store_secret "$SUPABASE_SECRET" "$WORK/env/secrets/DATABASE_URL" "$BACKUP_SA"
+  build_image
+}
+
+copy_db() {
+  prepare_move
+  say "Practice copy, Supabase -> Cloud SQL (Supabase is only read)"
+  move_job trial || { echo; echo "The practice copy failed. The app is not affected. Send the lines above for help."; exit 1; }
+  echo
+  echo "The practice copy worked. When you're ready for the real move: bash deploy/gcp/deploy.sh switch-db"
+}
+
+switch_db() {
+  prepare_move
+  local old_region="$SUPABASE_REGION"
+
+  say "Moving the data. Bookings and sign-ups pause from here until the API is back, about 10 minutes"
+  if ! move_job final; then
+    echo
+    echo "The move did not finish. The API was not switched, and still uses Supabase."
+    echo "Send the lines above for help before trying again."
+    exit 1
+  fi
+
+  say "Pointing the API at Cloud SQL"
+  (umask 077; gc secrets versions access latest --secret "$CLOUDSQL_SECRET" > "$WORK/cloudsql-url")
+  python3 -I deploy/gcp/switch_env.py to-cloudsql "$ENV_FILE" "$WORK/cloudsql-url"
+  CONNECTION="$(env_connection)"
+
+  # The old nightly backup would push the new database's backups out of the
+  # shared bucket with copies of Supabase
+  [ "$old_region" = "$DB_REGION" ] \
+    || gc scheduler jobs pause gigezee-daily-backup --location "$old_region" >/dev/null 2>&1 || true
+
+  secrets
+  backend
+  if [ -e "$WORK/env/backup/GIGEZEE_BACKUP_KEY" ]; then backup; else echo "No GIGEZEE_BACKUP_KEY, so the daily backup was not moved."; fi
+
+  local url; url="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')"
+  if [ -f .env.production ]; then
+    sed -i "s#^VITE_BACKEND_URL=.*#VITE_BACKEND_URL=${url}#" .env.production
+    echo "VITE_BACKEND_URL in .env.production is now ${url}"
+  fi
+
+  cat <<MSG
+
+The API now uses Cloud SQL: ${url}
+Now update everything that calls the API (docs/MOVE-TO-CLOUD-SQL.md, step 5),
+starting with the websites: bash deploy/gcp/deploy.sh frontend
+MSG
+}
+
+retire_old() {
+  [ -n "$CONNECTION" ] || { echo "The app still uses Supabase. Run switch-db first."; exit 1; }
+  if [ "$REGION" = "$SUPABASE_REGION" ]; then echo "The API never changed region, so there is nothing to remove."; return 0; fi
+
+  say "Checking the new API first"
+  curl -fsS "$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')/health/ready" && echo
+
+  say "Removing the API and backup job left in ${SUPABASE_REGION} (the backups themselves are kept)"
+  gc run services delete "$SERVICE" --region "$SUPABASE_REGION" || true
+  gc scheduler jobs delete gigezee-daily-backup --location "$SUPABASE_REGION" || true
+  gc run jobs delete "$BACKUP_JOB" --region "$SUPABASE_REGION" || true
+}
+
+switch_back() {
+  [ -n "$CONNECTION" ] || { echo "$ENV_FILE already points at Supabase."; exit 1; }
+  echo "This puts the app back on Supabase. Anything saved since switch-db stays"
+  echo "in Cloud SQL and will NOT be copied back."
+  local answer; read -r -p "Type SUPABASE to go ahead: " answer
+  [ "$answer" = SUPABASE ] || { echo "Nothing was changed."; exit 1; }
+
+  local new_region="$REGION"
+  # Stop the API on Cloud SQL first, so two never run at once
+  [ "$new_region" = "$SUPABASE_REGION" ] || gc run services delete "$SERVICE" --region "$new_region" || true
+
+  say "Letting Supabase take changes again"
+  TAG="$(gc run jobs describe "$MOVE_JOB" --region "$DB_REGION" --format 'value(spec.template.spec.template.spec.containers[0].image)')"
+  TAG="${TAG##*:}"
+  use_region "$DB_REGION"
+  move_job unfreeze
+
+  python3 -I deploy/gcp/switch_env.py to-supabase "$ENV_FILE"
+  CONNECTION=""
+  use_region "$SUPABASE_REGION"
+  secrets
+  backend
+  gc scheduler jobs pause gigezee-daily-backup --location "$new_region" >/dev/null 2>&1 || true
+  if [ -e "$WORK/env/backup/GIGEZEE_BACKUP_KEY" ]; then backup; fi
+  gc scheduler jobs resume gigezee-daily-backup --location "$SUPABASE_REGION" >/dev/null 2>&1 || true
+
+  echo "Set VITE_BACKEND_URL in .env.production to the address above and run the frontend step."
+}
+
 case "${1:-}" in
-  setup|secrets|backend|backup|frontend) "$1" ;;
+  setup|secrets|backend|backup|frontend|database) "$1" ;;
+  copy-db) copy_db ;;
+  switch-db) switch_db ;;
+  retire-old) retire_old ;;
+  switch-back) switch_back ;;
   all) setup; secrets; backend; backup; frontend ;;
-  *) sed -n '2,17p' "$0"; exit 1 ;;
+  *) sed -n '2,24p' "$0"; exit 1 ;;
 esac

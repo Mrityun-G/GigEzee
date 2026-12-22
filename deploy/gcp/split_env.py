@@ -37,6 +37,10 @@ SECRETS = {
 # never on the API server.
 BACKUP_ONLY = {"GIGEZEE_BACKUP_KEY", "GIGEZEE_BACKUP_DIR", "GIGEZEE_BACKUP_KEEP"}
 
+# Kept in the file by switch_env.py so the move to Cloud SQL can be undone.
+# It holds the Supabase password, so it never leaves the file.
+KEPT_BACK = {"SUPABASE_DATABASE_URL"}
+
 # Cloud Run sets PORT itself and refuses it as a variable.
 RESERVED = {"PORT", "K_SERVICE", "K_REVISION", "K_CONFIGURATION"}
 
@@ -86,7 +90,7 @@ def main(env_file, out_dir):
     plain = {"GIGEZEE_ENV": "production"}
 
     for key, value in values.items():
-        if key in RESERVED or key == "GIGEZEE_ENV":
+        if key in RESERVED | KEPT_BACK or key == "GIGEZEE_ENV":
             continue
 
         if key in BACKUP_ONLY:
