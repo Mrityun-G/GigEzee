@@ -60,6 +60,10 @@ keeps read access.
 
 ## 5. Deploying the portal on Vercel
 
+> The portal now runs on Google Cloud ([DEPLOY-GOOGLE-CLOUD.md](DEPLOY-GOOGLE-CLOUD.md)),
+> and `admin-portal/vercel.json` redirects every Vercel address there. To host
+> it on Vercel again, remove `redirects` from that file first.
+
 1. In Vercel, **Add New → Project**, import this repository again.
 2. **Root Directory:** `admin-portal`. Leave the build settings alone;
    `admin-portal/vercel.json` installs and builds from the repository root

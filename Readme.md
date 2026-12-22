@@ -8,7 +8,7 @@ Hosted on Google Cloud (see [docs/DEPLOY-GOOGLE-CLOUD.md](docs/DEPLOY-GOOGLE-CLO
 - **Admin Portal:** https://gigezee-518310-admin.web.app/ *(standalone build of `admin-portal/`; see [docs/ADMIN-PORTAL.md](docs/ADMIN-PORTAL.md))*
 - **API:** https://gigezee-api-157592341372.asia-south1.run.app/health
 
-The older Vercel sites (koodam-app.vercel.app) and the Render API stay up until the Android apps are updated.
+The older Vercel addresses (koodam-app.vercel.app and gigezee-admin-portal.vercel.app) redirect to these sites; keep both Vercel projects so old links work.
 
 ---
 

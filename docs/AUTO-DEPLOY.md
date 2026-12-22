@@ -38,8 +38,8 @@ GitHub deploys code, not settings.
 - The nightly backup job keeps the code it was made with. Run `backup` after
   changing `backend/scripts/backup_database.py`.
 
-The Android apps are built separately, and Vercel still deploys its own copies
-of the websites.
+The Android apps are built separately. The old Vercel sites only redirect to
+the Google ones (`redirects` in the two `vercel.json` files).
 
 ## How GitHub is allowed in
 

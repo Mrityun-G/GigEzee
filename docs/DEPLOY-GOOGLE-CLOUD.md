@@ -191,7 +191,9 @@ Do these only once the new API and sites work:
    `android/app/src/main/res/xml/network_security_config.xml`. Old
    installs keep calling Render until they update, so leave Render
    running until they have.
-4. Then turn off the Render service and the Vercel projects.
+4. Then turn off the Render service. Keep both Vercel projects: they redirect
+   the old addresses to the new sites (`redirects` in the two `vercel.json`
+   files), and deleting them breaks old links.
 
 ## 8. Alerts
 

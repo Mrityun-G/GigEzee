@@ -3,6 +3,9 @@
   "installCommand": "cd .. && npm ci",
   "buildCommand": "cd .. && npm run build:admin",
   "outputDirectory": "dist",
+  "redirects": [
+    { "source": "/(.*)", "destination": "https://gigezee-518310-admin.web.app/$1", "permanent": false }
+  ],
   "rewrites": [
     { "source": "/(.*)", "destination": "/index.html" }
   ],
