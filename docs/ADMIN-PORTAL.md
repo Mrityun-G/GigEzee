@@ -69,7 +69,7 @@ keeps read access.
 
    | Name | Value |
    |---|---|
-   | `VITE_BACKEND_URL` | Your API, e.g. `https://gigezee-api-vm2t6odojq-ts.a.run.app` (Cloud Run) |
+   | `VITE_BACKEND_URL` | Your API, e.g. `https://gigezee-api-157592341372.asia-south1.run.app` (Cloud Run) |
    | `VITE_FIREBASE_API_KEY` … `VITE_FIREBASE_APP_ID` | The same seven Firebase values as the customer app |
 
    Don't set `VITE_ADMIN_PORTAL_URL` here. It belongs only in the customer

@@ -152,7 +152,7 @@ export default function DatabaseExplorer({ section }) {
       <PageHeader
         number={section.number}
         title={section.title}
-        description="Every table in GigEzee's Supabase database, read-only. Files show only their size, and safety PINs and bank numbers stay hidden. Each table you open is recorded in the audit trail."
+        description="Every table in GigEzee's database, read-only. Files show only their size, and safety PINs and bank numbers stay hidden. Each table you open is recorded in the audit trail."
       />
 
       {!allowed ? (

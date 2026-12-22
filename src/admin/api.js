@@ -1,4 +1,5 @@
 import { DEMO, adminAuth } from './firebase';
+import { onCurrentServer } from '../lib/photoLinks';
 
 export const BACKEND_URL = (import.meta.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 
@@ -225,7 +226,7 @@ export const openSignedLink = async (path) => {
 /** A photo the backend serves publicly by ID (job photos, AI photos). */
 export const mediaUrl = (path) => {
   if (!path) return null;
-  return /^https?:\/\//.test(path) ? path : `${BACKEND_URL}${path}`;
+  return /^https?:\/\//.test(path) ? onCurrentServer(path, BACKEND_URL) : `${BACKEND_URL}${path}`;
 };
 
 /** Round trip to the API, for the monitoring page. */

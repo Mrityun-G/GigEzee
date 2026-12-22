@@ -50,7 +50,7 @@ export const SECTIONS = [
   { id: 'ai', group: 'more', number: '', title: 'AI Management', description: 'Predictions, models, AI logs', icon: Sparkles, component: section(() => import('./AIManagement')) },
   { id: 'marketing', group: 'more', number: '', title: 'Marketing & Rewards', description: 'Growth, loyalty, referrals', icon: Gift, component: section(() => import('./Marketing')) },
   { id: 'integrity', group: 'more', number: '', title: 'Data Integrity', description: 'Do bookings, payments and payouts agree?', icon: FileSearch, component: section(() => import('./Integrity')) },
-  { id: 'database', group: 'more', number: '', title: 'Database Explorer', description: 'All Supabase tables, rows and columns', icon: Database, permission: 'database', component: section(() => import('./DatabaseExplorer')) },
+  { id: 'database', group: 'more', number: '', title: 'Database Explorer', description: 'All tables, rows and columns', icon: Database, permission: 'database', component: section(() => import('./DatabaseExplorer')) },
   { id: 'system', group: 'more', number: '', title: 'System Monitoring', description: 'API health, errors, integrations', icon: Activity, component: section(() => import('./SystemMonitoring')) }
 ];
 

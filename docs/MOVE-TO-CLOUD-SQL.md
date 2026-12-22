@@ -106,7 +106,8 @@ The API moved to Mumbai, so its address changed (`switch-db` prints it).
 
 ## 6. Clean up
 
-Once the websites work on the new address:
+Once the websites work on the new address, and were deployed with the fix that
+opens older job photos from the new server (`src/lib/photoLinks.js`):
 
 ```bash
 bash deploy/gcp/deploy.sh retire-old
