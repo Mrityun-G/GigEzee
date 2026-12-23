@@ -1,25 +1,20 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { checkDiagnosisAvailable } from '../lib/diagnosis';
 import { Header } from '../components/Header';
 import { NavigationBar } from '../components/NavigationBar';
-import { HelperCard } from '../components/HelperCard';
+import { JobList, NoMatchingJobs } from '../components/JobCard';
 import { VoiceAssistant } from '../components/VoiceAssistant';
-import { detectService, pickBestHelper, reliabilityPenalty } from '../lib/voiceIntent';
-import { helpersFromServices, withDistance } from '../lib/helpers';
-import { authorizedFetch } from '../lib/authorizedFetch';
-import { ServiceCard, ServiceCardSkeleton } from '../components/ServiceCard';
+import { detectService } from '../lib/voiceIntent';
+import { searchJobs } from '../lib/jobs';
+import { useJobs } from '../lib/useJobs';
 
 export const UserHomeScreen = () => {
   const {
-    location,
-    userCoords,
-    handleBookHelper,
+    openJob,
     setIsEmergencyModalOpen,
     navigateTo,
-    showToast,
-    diagnosis,
-    selectedService
+    showToast
   } = useApp();
 
   // GigEzee AI is only offered when the backend has it configured
@@ -38,247 +33,45 @@ export const UserHomeScreen = () => {
   }, []);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [showAllHelpers, setShowAllHelpers] = useState(false);
-  const [selectedCategory, setSelectedCategory] = useState(null);
-  const [filterActive, setFilterActive] = useState(false);
+  const { jobs, loading, failed, reload } = useJobs();
+  const [refreshing, setRefreshing] = useState(false);
 
-  // Coming back from GigEzee AI: show helpers for what it found, which
-  // is what the diagnosis screen said it would do. The member can still
-  // clear the filter, and the diagnosis clears itself once they book.
-  useEffect(() => {
-    if (diagnosis && selectedService?.id) {
-      setSelectedCategory(selectedService.id);
-    }
-  }, [diagnosis, selectedService?.id]);
-
-  // One tile per service, in the order and colours set in the backend
-  const [categories, setCategories] = useState([]);
-
-  const [helpers, setHelpers] = useState([]);
-  const [helpersLoading, setHelpersLoading] = useState(true);
-  const hasLoadedHelpersRef = useRef(false);
-  const loadHelpersRef = useRef(null);
-  const [helpersRefreshing, setHelpersRefreshing] = useState(false);
-
-  // The header's refresh. Reloads the service tiles and the helpers
-  // together - both come from the one request - and says so, since
-  // nothing else on screen tells the member it worked.
+  // The header's refresh says how it went, since an unchanged list looks
+  // the same either way
   const refreshPage = async () => {
-    if (helpersRefreshing) return;
+    if (refreshing) return;
 
-    await refreshHelpers();
-    showToast('Page refreshed');
-  };
-
-  const refreshHelpers = async () => {
-    if (helpersRefreshing || !loadHelpersRef.current) return;
-
-    setHelpersRefreshing(true);
-
-    try {
-      await loadHelpersRef.current();
-    } finally {
-      setHelpersRefreshing(false);
-    }
-  };
-
-  // How often the helper list refreshes while Home is open
-  const HELPERS_REFRESH_MS = 2 * 60 * 1000;
-
-  // The loader runs on a timer set up once, so it reads the member's
-  // position through a ref rather than closing over a stale value
-  const userCoordsRef = useRef(userCoords);
-  userCoordsRef.current = userCoords;
-
-
-useEffect(() => {
-
-  const loadHelpers = async () => {
-
-    try {
-
-      if (!hasLoadedHelpersRef.current) {
-        setHelpersLoading(true);
-      }
-
-      // Every service with its partners in one request. The member's
-      // position goes with it so the backend sends only the partners
-      // who can actually reach them, nearest first - the response
-      // stays small however many partners have signed up.
-      const coords = userCoordsRef.current;
-
-      const query = coords
-        ? `?lat=${coords.lat}&lng=${coords.lng}`
-        : '';
-
-      const services = await authorizedFetch(
-        `/services/with-partners${query}`
-      );
-
-      const allHelpers = helpersFromServices(services);
-
-      setCategories(services);
-      setHelpers(allHelpers);
-      hasLoadedHelpersRef.current = true;
-
-    } catch (error) {
-
-      console.error(
-        'Failed to load helpers:',
-        error
-      );
-
-      // A failed refresh keeps the helpers already on screen; only
-      // tell the customer when there's nothing to show
-      if (!hasLoadedHelpersRef.current) {
-        showToast(
-          'Unable to load nearby helpers'
-        );
-      }
-
-    } finally {
-
-      setHelpersLoading(false);
-
-    }
-
-  };
-
-
-  loadHelpersRef.current = loadHelpers;
-  loadHelpers();
-
-  // New partners and services show up without reopening the app
-  const refreshIfVisible = () => {
-    if (document.visibilityState === 'visible') {
-      loadHelpers();
-    }
-  };
-
-  const timer = setInterval(refreshIfVisible, HELPERS_REFRESH_MS);
-  document.addEventListener('visibilitychange', refreshIfVisible);
-  window.addEventListener('focus', refreshIfVisible);
-
-  return () => {
-    clearInterval(timer);
-    document.removeEventListener('visibilitychange', refreshIfVisible);
-    window.removeEventListener('focus', refreshIfVisible);
-  };
-
-}, []);
-
-  // The first load often happens before the browser has given up a
-  // position, and the member can change their area from the header.
-  // Either way the backend has to be asked again, because which
-  // partners can reach them is the backend's answer now.
-  const askedFromRef = useRef(null);
-
-  useEffect(() => {
-    if (!userCoords || !loadHelpersRef.current) {
-      return;
-    }
-
-    const from = `${userCoords.lat.toFixed(3)},${userCoords.lng.toFixed(3)}`;
-
-    // ~100 m. Without this the GPS watcher's every jitter refetches.
-    if (askedFromRef.current === from) {
-      return;
-    }
-
-    askedFromRef.current = from;
-    loadHelpersRef.current();
-  }, [userCoords]);
-
-  // Distance labels; the backend has already left out helpers whose
-  // service radius doesn't reach the member
-  const nearbyHelpers = useMemo(
-    () => withDistance(helpers, userCoords),
-    [helpers, userCoords]
-  );
-
-  const areaName = location.split(',')[0] || 'your area';
-
-  // Filter logic
-  const filteredHelpers = nearbyHelpers.filter((helper) => {
-
-  const query =
-    searchQuery.trim().toLowerCase();
-
-  const matchesSearch =
-    query === '' ||
-    helper.name
-      ?.toLowerCase()
-      .includes(query) ||
-    helper.title
-      ?.toLowerCase()
-      .includes(query) ||
-    helper.serviceCategory
-      ?.toLowerCase()
-      .includes(query);
-
-  if (!selectedCategory) {
-    return matchesSearch;
-  }
-
-  const matchesCategory =
-    helper.serviceId === selectedCategory;
-
-  return (
-    matchesSearch &&
-    matchesCategory
-  );
-});
-
-  // Best rated first; more reviews wins a tie
-  // A partner offering several services is still one person
-  const availableHelperCount = new Set(
-    filteredHelpers.map((helper) => helper.partnerId)
-  ).size;
-
-  // "I need a plumber, the water is leaking" -> open the best plumber
-  const handleVoiceResult = (spokenText) => {
-    const service = detectService(spokenText);
-
-    if (!service) {
-      // Not a service we recognise: search for what was said instead
-      setSearchQuery(spokenText);
-      showToast(`Searching for "${spokenText}"`);
-      return;
-    }
-
-    if (helpersLoading) {
-      showToast('Still loading helpers. Please try again in a moment.');
-      return;
-    }
-
-    const best = pickBestHelper(nearbyHelpers, service);
-
-    if (!best) {
-      setSearchQuery(service);
-      showToast(`No ${service} partner is available yet.`);
-      return;
-    }
+    setRefreshing(true);
+    const refreshed = await reload();
+    setRefreshing(false);
 
     showToast(
-      `Best match for ${service}: ${best.name}` +
-      (best.reviewsCount > 0 ? ` (${Number(best.rating).toFixed(1)}★)` : '')
+      refreshed ? 'Page refreshed' : 'Could not refresh. Please check your connection.'
     );
-    handleBookHelper(best);
   };
 
-  // Escalations push partners down the list
-  const topHelpers = [...filteredHelpers].sort(
-    (a, b) =>
-      (b.rating - reliabilityPenalty(b)) - (a.rating - reliabilityPenalty(a)) ||
-      b.reviewsCount - a.reviewsCount
-  );
+  const matchingJobs = searchJobs(jobs, searchQuery, detectService(searchQuery));
+
+  // "I need a plumber, the water is leaking" -> open that job
+  const handleVoiceResult = (spokenText) => {
+    const job = jobs.find((item) => item.title === detectService(spokenText));
+
+    if (job) {
+      openJob(job);
+      return;
+    }
+
+    // Not a job we recognise: search for what was said instead
+    setSearchQuery(spokenText);
+    showToast(`Searching for "${spokenText}"`);
+  };
 
   return (
     <div className="flex-1 flex flex-col relative w-full bg-[#f8f9ff]">
       <Header
         subtitle="Home"
         onRefresh={refreshPage}
-        refreshing={helpersRefreshing}
+        refreshing={refreshing}
       />
 
       <main className="flex-1 flex flex-col relative w-full pb-6">
@@ -303,45 +96,6 @@ useEffect(() => {
               )}
             </div>
             <VoiceAssistant onResult={handleVoiceResult} />
-            <button
-              aria-label="Filter Options"
-              onClick={() => {
-                setFilterActive(!filterActive);
-                showToast(filterActive ? 'Filters reset' : 'Filtered to high rated verified only');
-              }}
-              className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors shrink-0 ${
-                filterActive
-                  ? 'bg-[#ff6a00] text-white'
-                  : 'bg-[#eff4ff] text-[#0b1c30] hover:bg-[#d3e4fe]'
-              }`}
-            >
-              <span className="material-symbols-outlined text-[19px]">tune</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Neighborhood Activity Sparkle Pill */}
-        <div className="px-4 py-1">
-          <div className="flex items-center justify-between gap-2 bg-[#eff4ff] px-3.5 py-1.5 rounded-full shadow-2xs border border-slate-100">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span
-                className="material-symbols-outlined text-[#ff6a00] text-[17px] shrink-0"
-                style={{ fontVariationSettings: "'FILL' 1" }}
-              >
-                bolt
-              </span>
-              <span className="text-[11px] text-[#0b1c30] font-semibold truncate">
-                {helpersLoading
-                  ? `Finding helpers in ${areaName}…`
-                  : availableHelperCount > 0
-                  ? `${availableHelperCount} helpers ready to book in ${areaName}`
-                  : 'No helpers for this service yet'}
-              </span>
-            </div>
-            <span className="flex h-2 w-2 relative shrink-0">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#ff6a00] opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-[#a14000]"></span>
-            </span>
           </div>
         </div>
 
@@ -386,9 +140,26 @@ useEffect(() => {
           </div>
         </div>
 
+        {/* The jobs. Tapping one opens it; partners aren't listed anywhere,
+            because the request goes to everyone nearby. */}
+        <div className="px-4 pt-3 pb-3 flex flex-col gap-2.5">
+          <div>
+            <h2 className="text-base font-bold text-[#0b1c30]">What do you need done?</h2>
+            <p className="text-xs text-[#5a4136]">
+              Choose a job. We'll send it to partners near you.
+            </p>
+          </div>
+
+          {!loading && !failed && searchQuery.trim() && matchingJobs.length === 0 ? (
+            <NoMatchingJobs query={searchQuery} onClear={() => setSearchQuery('')} />
+          ) : (
+            <JobList services={matchingJobs} loading={loading} failed={failed} onRetry={reload} />
+          )}
+        </div>
+
         {/* Don't know what's wrong? Tell GigEzee AI, then show it. */}
         {aiAvailable && (
-          <div className="px-4 pt-3">
+          <div className="px-4 pb-3">
             <button
               onClick={() => navigateTo('diagnose', 'home')}
               className="w-full bg-white rounded-2xl p-3.5 shadow-xs border border-[#ffdbcc] flex items-center gap-3 text-left hover:bg-[#fff8f4] active:scale-[0.99] transition-all"
@@ -415,152 +186,6 @@ useEffect(() => {
           </div>
         )}
 
-        {/* Service Categories Grid Section */}
-        <div className="px-4 pt-3 pb-1 flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-bold text-[#0b1c30]">Neighborhood Services</h2>
-              <p className="text-xs text-[#5a4136]">Verified assistance within 15 minutes</p>
-            </div>
-            {selectedCategory && (
-              <button
-                onClick={() => setSelectedCategory(null)}
-                className="text-xs text-primary font-bold hover:underline"
-              >
-                Clear Filter
-              </button>
-            )}
-          </div>
-
-          {/* The services as a grid of photo cards, three across */}
-          <div className="grid grid-cols-3 gap-2.5 pt-1">
-            {categories.length === 0 && helpersLoading &&
-              Array.from({ length: 9 }, (_, index) => (
-                <ServiceCardSkeleton key={index} />
-              ))}
-            {categories.map((service) => {
-              const isSelected = selectedCategory === service.id;
-              return (
-                <ServiceCard
-                  key={service.id}
-                  service={service}
-                  selected={isSelected}
-                  onClick={() => {
-                    setSelectedCategory(isSelected ? null : service.id);
-                    showToast(isSelected ? 'Showing all services' : `Filtered to ${service.title}`);
-                  }}
-                />
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Realtime Help Map & Distance Pulse Micro-banner */}
-        <div className="px-4 py-2">
-          <div
-            onClick={() => navigateTo('nearbyMap', 'home')}
-            className="relative overflow-hidden rounded-2xl bg-[#eff4ff] p-3 flex items-center justify-between shadow-2xs border border-slate-100 cursor-pointer hover:bg-[#dce9ff] transition-colors"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-full bg-[#006c49]/10 flex items-center justify-center text-[#006c49] shrink-0">
-                <span className="material-symbols-outlined text-[20px]">radar</span>
-              </div>
-              <div className="flex flex-col min-w-0">
-                <span className="text-xs text-[#0b1c30] font-bold truncate">Live Local Grid</span>
-                <span className="text-[11px] text-[#5a4136] truncate">
-                  {helpersLoading
-                    ? 'Finding helpers near you…'
-                    : `${availableHelperCount} helpers available near ${areaName}`}
-                </span>
-              </div>
-            </div>
-            <button className="px-3 py-1 rounded-full bg-[#1b2a5e] text-white text-[11px] font-semibold shrink-0 hover:bg-[#111a3a] transition-colors shadow-xs">
-              Map View
-            </button>
-          </div>
-        </div>
-
-        {/* Top Helpers Section */}
-        <div className="px-4 pt-1 pb-4 flex flex-col gap-2.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
-              <h2 className="text-base font-bold text-[#0b1c30]">Top Helpers Near You</h2>
-              <span className="w-2 h-2 rounded-full bg-[#00ae78]"></span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-[#a14000] font-bold">
-                {availableHelperCount} Available
-              </span>
-              <button
-                type="button"
-                onClick={refreshHelpers}
-                disabled={helpersRefreshing || helpersLoading}
-                aria-label="Refresh helpers"
-                title="Refresh helpers"
-                className="flex items-center gap-0.5 px-2 py-1 rounded-full bg-[#eff4ff] hover:bg-[#dce9ff] text-[11px] font-bold text-[#a14000] disabled:opacity-60 active:scale-95 transition-all"
-              >
-                <span className={`material-symbols-outlined text-[15px] ${helpersRefreshing ? 'animate-spin' : ''}`}>
-                  refresh
-                </span>
-                {helpersRefreshing ? 'Refreshing' : 'Refresh'}
-              </button>
-            </div>
-          </div>
-
-          {/* Helper List */}
-          <div className="flex flex-col gap-3">
-            {helpersLoading ? (
-
-  <div className="bg-white rounded-2xl p-6 text-center border border-slate-100">
-    <span className="material-symbols-outlined animate-spin text-[#ff6a00]">
-      progress_activity
-    </span>
-
-    <p className="text-xs text-slate-500 mt-2">
-      Finding nearby helpers...
-    </p>
-  </div>
-
-) : filteredHelpers.length === 0 ? (
-
-  <div className="bg-white rounded-2xl p-6 text-center border border-slate-100">
-
-    <span className="material-symbols-outlined text-slate-400 text-3xl">
-      person_search
-    </span>
-
-    <p className="text-sm font-semibold text-[#0b1c30] mt-2">
-      No helpers available
-    </p>
-
-    <p className="text-xs text-slate-500 mt-1">
-      No partner has added this service yet.
-    </p>
-
-  </div>
-
-) : (
-        <>
-        {(showAllHelpers ? topHelpers : topHelpers.slice(0, 3)).map((helper) => (
-              <HelperCard key={helper.id} helper={helper} />
-            ))}
-
-        {topHelpers.length > 3 && (
-          <button
-            onClick={() => setShowAllHelpers(prev => !prev)}
-            className="w-full py-2.5 rounded-full bg-white border border-slate-100 shadow-xs text-xs font-bold text-[#a14000] flex items-center justify-center gap-1 active:scale-95 transition-all"
-            type="button"
-          >
-            {showAllHelpers ? 'Show less' : 'View more'}
-            <span className="material-symbols-outlined text-[16px]">
-              {showAllHelpers ? 'expand_less' : 'expand_more'}
-            </span>
-          </button>
-        )}
-        </>
-          )}
-        </div>
-        </div>
         {/* Neighbor Trust Guarantee */}
         <div className="px-4 pb-2">
           <div className="bg-[#eff4ff] rounded-2xl p-3 flex items-center gap-3 shadow-2xs border border-slate-100">
@@ -570,7 +195,7 @@ useEffect(() => {
             <div className="flex flex-col min-w-0">
               <h4 className="text-xs font-bold text-[#0b1c30]">The GigEzee Neighbor Guarantee</h4>
               <p className="text-[11px] text-[#5a4136] mt-0.5 leading-snug">
-                Fair, upfront prices with no hidden charges. Every helper is identity-checked and vouched for by local residents.
+                Fair, upfront prices with no hidden charges. Every partner is identity-checked and vouched for by local residents.
               </p>
             </div>
           </div>

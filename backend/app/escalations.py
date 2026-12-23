@@ -260,6 +260,17 @@ def safe_sweep(db: Session):
         logger.exception("Escalation sweep failed")
 
 
+def close_unanswered_jobs(db: Session):
+    # Imported here: job_requests imports this module
+    from app.job_requests import close_overdue
+
+    try:
+        close_overdue(db)
+    except Exception:
+        db.rollback()
+        logger.exception("Closing unanswered job requests failed")
+
+
 def start_sweeper():
     """Run the checks every ESCALATION_SWEEP_MINUTES in the background."""
     stop = threading.Event()
@@ -269,6 +280,7 @@ def start_sweeper():
             db = SessionLocal()
             try:
                 safe_sweep(db)
+                close_unanswered_jobs(db)
             finally:
                 db.close()
 

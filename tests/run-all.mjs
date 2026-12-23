@@ -40,7 +40,9 @@ const steps = [
   ['15. Job photo link tests', process.execPath, ['tests/photoLinks.test.mjs'], root],
   ['16. Arrival and cancelled job tests', process.execPath, ['tests/orderStatus.test.mjs'], root],
   ['17. Compulsory phone number tests', process.execPath, ['tests/phoneRequired.test.mjs'], root],
-  ['18. Android Google sign-in tests', process.execPath, ['tests/nativeGoogle.test.mjs'], root]
+  ['18. Android Google sign-in tests', process.execPath, ['tests/nativeGoogle.test.mjs'], root],
+  ['19. Job request tests', python, ['-W', 'ignore', 'tests/test_job_requests.py'], join(root, 'backend')],
+  ['20. Job list tests', process.execPath, ['tests/jobs.test.mjs'], root]
 ];
 
 // The server tests build their own throwaway database, but a few settings

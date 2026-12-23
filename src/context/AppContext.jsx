@@ -75,6 +75,13 @@ import {
 } from '../lib/geo';
 
 import {
+  isBroadcast,
+  toJob,
+  unansweredMessage,
+  wasTakenByAnother
+} from '../lib/jobs';
+
+import {
   DEFAULT_JOB_MINUTES,
   findClash,
   jobsToTimeRanges,
@@ -148,23 +155,8 @@ const EMPTY_ORDER = {
   feedback: ''
 };
 
-// No helper or service picked yet: how a fresh app starts, and what a
-// finished booking goes back to
-const EMPTY_HELPER = {
-  id: null,
-  name: '',
-  title: '',
-  rating: 0,
-  reviewsCount: 0,
-  completionRate: '',
-  distance: '',
-  experience: '',
-  avatar: '',
-  hourlyRate: 0,
-  vehicle: '',
-  phone: ''
-};
-
+// No job picked yet: how a fresh app starts, and what a finished booking
+// goes back to
 const EMPTY_SERVICE = {
   id: null,
   title: '',
@@ -738,10 +730,8 @@ const [notificationsEnabled, setNotificationsEnabled] =
 
 
   // =========================================================
-  // Helper & Booking State
+  // Job & Booking State
   // =========================================================
-
-  const [selectedHelper, setSelectedHelper] = useState(EMPTY_HELPER);
 
   const [selectedService, setSelectedService] = useState(EMPTY_SERVICE);
 
@@ -781,6 +771,9 @@ const [notificationsEnabled, setNotificationsEnabled] =
   const [serverOtp, setServerOtp] = useState(false);
   const [smsCodes, setSmsCodes] = useState(false);
 
+  // How far around the customer a job is sent to partners
+  const [jobRadiusKm, setJobRadiusKm] = useState(5);
+
   // FAQ, Terms, offline-mode steps and complaint reasons, managed by
   // GigEzee staff in the database; screens fall back to their built-in
   // text until this loads
@@ -800,6 +793,7 @@ const [notificationsEnabled, setNotificationsEnabled] =
         setPhoneBookingNumber(config.phone_booking_number || '');
         setServerOtp(Boolean(config.server_otp));
         setSmsCodes(Boolean(config.sms_codes));
+        setJobRadiusKm(Number(config.job_radius_km) || 5);
       })
       .catch((error) => {
         console.error('Failed to load app settings:', error);
@@ -944,26 +938,20 @@ const hasLiveRequest = Boolean(
       showToast(`${helperName} accepted your booking!`);
     }
 
+    // Nobody took it: every partner said no, or time ran out
     if (
       next.bookingStatus !== previous.bookingStatus &&
-      next.bookingStatus === 'DECLINED'
+      ['DECLINED', 'EXPIRED'].includes(next.bookingStatus)
     ) {
-      addNotification('member', {
-        title: 'Booking Declined',
-        desc: `${helperName} declined your request.`
-      });
-      showToast(`${helperName} declined your booking.`);
-    }
+      const desc = unansweredMessage(next.bookingStatus);
 
-    if (
-      next.bookingStatus !== previous.bookingStatus &&
-      next.bookingStatus === 'EXPIRED'
-    ) {
       addNotification('member', {
-        title: 'No Response from Partner',
-        desc: `${helperName} didn't respond in time. Please book another helper.`
+        title: 'No partner available',
+        desc: `${serviceTitle}: ${desc}`,
+        screen: 'home',
+        tab: 'home'
       });
-      showToast(`${helperName} didn't respond in time.`);
+      showToast(desc, 5000);
     }
 
     Object.entries(next.extraCharges || {})
@@ -1015,6 +1003,12 @@ const hasLiveRequest = Boolean(
   // Firebase stays the live source; a failed sync never blocks the app.
   // The promise it returns always resolves, so it can be awaited safely.
   const syncOrderToBackend = (orderId, order) => {
+    // Still waiting for a partner: there is no booking yet, and the server
+    // makes it itself when one accepts
+    if (!order.partnerId) {
+      return Promise.resolve();
+    }
+
     const payload = {
       firebase_order_id: String(orderId),
       customer_id: order.customerId || null,
@@ -1771,7 +1765,12 @@ const refreshPartnerOverview = async () => {
   }
 };
 
-const SERVICE_RADIUS_OPTIONS_KM = [3, 5, 10, 15];
+// Jobs are only sent to partners within jobRadiusKm, so a wider radius
+// than that would promise jobs that never come
+const ALL_SERVICE_RADII_KM = [3, 5, 10, 15];
+const SERVICE_RADIUS_OPTIONS_KM = ALL_SERVICE_RADII_KM.filter(
+  (km, index) => index === 0 || km <= jobRadiusKm
+);
 
 // Moves to the next radius option and saves it to Supabase
 const cycleServiceRadius = async () => {
@@ -1779,8 +1778,9 @@ const cycleServiceRadius = async () => {
     return;
   }
 
-  const current = partnerStats.serviceRadiusKm || 5;
-  const index = SERVICE_RADIUS_OPTIONS_KM.indexOf(current);
+  const index = SERVICE_RADIUS_OPTIONS_KM.indexOf(
+    Math.min(partnerStats.serviceRadiusKm || 5, jobRadiusKm)
+  );
   const next =
     SERVICE_RADIUS_OPTIONS_KM[(index + 1) % SERVICE_RADIUS_OPTIONS_KM.length];
 
@@ -1847,6 +1847,23 @@ useEffect(() => {
 // ==========================================
 const DEFAULT_REQUEST_EXPIRY_SECONDS = 105;
 
+// How far this phone's clock is from the server's. Requests are timed on
+// the server's; a phone a few minutes fast would never show one.
+const clockOffsetRef = useRef(0);
+
+useEffect(() => {
+  if (!isFirebaseConfigured || !db || !authUser?.uid) {
+    return undefined;
+  }
+
+  return onValue(
+    ref(db, '.info/serverTimeOffset'),
+    (snapshot) => {
+      clockOffsetRef.current = Number(snapshot.val()) || 0;
+    }
+  );
+}, [authUser?.uid]);
+
 // Seconds left to answer a request, measured from when it was sent
 const getRequestSecondsLeft = (request) => {
   const expiresIn =
@@ -1859,23 +1876,23 @@ const getRequestSecondsLeft = (request) => {
   return Math.max(
     0,
     Math.round(
-      (request.createdAt + expiresIn * 1000 - Date.now()) / 1000
+      (request.createdAt + expiresIn * 1000 -
+        (Date.now() + clockOffsetRef.current)) / 1000
     )
   );
 };
 
-// Close a request that was never accepted so it stops reappearing:
-// EXPIRED when the partner didn't respond, WITHDRAWN when the member
-// cancelled it. Neither counts against the partner.
-const expireBookingRequest = (partnerId, requestId, status = 'EXPIRED') => {
+// Close a phone booking the partner never answered, so it stops
+// reappearing. Requests sent to everyone nearby are closed by the server.
+const expireBookingRequest = (partnerId, requestId) => {
   if (!isFirebaseConfigured || !db || !partnerId || !requestId) {
     return Promise.resolve();
   }
 
   const closed = {
-    status,
-    bookingStatus: status,
-    [status === 'EXPIRED' ? 'expiredAt' : 'withdrawnAt']: Date.now()
+    status: 'EXPIRED',
+    bookingStatus: 'EXPIRED',
+    expiredAt: Date.now()
   };
 
   return Promise.all([
@@ -1902,78 +1919,80 @@ const isOrderStillPending = async (orderId) => {
   return (snapshot.val()?.bookingStatus || 'PENDING') === 'PENDING';
 };
 
-// MEMBER: expire the request when the partner never answers.
-// Otherwise it stays pending forever if the partner's app is closed.
+// MEMBER: when nobody has accepted in time, ask the server to close the
+// request. The order listener then tells the member.
 useEffect(() => {
   if (
     role !== 'member' ||
-    !isFirebaseConfigured ||
-    !db ||
+    !isBroadcast(activeOrder) ||
     activeOrder.bookingStatus !== 'PENDING' ||
     !activeOrder.orderId ||
-    !activeOrder.partnerId
+    !activeOrder.createdAt
   ) {
-    return;
+    return undefined;
   }
 
-  // A little grace so the partner's own countdown normally wins
-  const graceMs = 10000;
-  const waitMs =
-    getRequestSecondsLeft({
-      createdAt: activeOrder.createdAt || Date.now()
-    }) *
-      1000 +
-    graceMs;
+  const { orderId } = activeOrder;
+  let timer = null;
 
-  const { orderId, partnerId } = activeOrder;
+  const closeIfOver = async () => {
+    let status = 'OPEN';
 
-  const timer = setTimeout(async () => {
     try {
-      if (await isOrderStillPending(orderId)) {
-        await expireBookingRequest(partnerId, orderId);
-      }
+      ({ status } = await authorizedFetch(`/job-requests/${orderId}/expire`, {
+        method: 'POST'
+      }));
     } catch (error) {
-      console.error('❌ Failed to check booking request:', error);
+      console.warn('Could not close the unanswered request:', error.message);
     }
-  }, waitMs);
 
-  return () => clearTimeout(timer);
+    // The server's clock decides; ask again if it isn't over there yet
+    if (status === 'OPEN' && timer !== null) {
+      timer = setTimeout(closeIfOver, 5000);
+    }
+  };
+
+  // A little grace, so an accept in the last second still counts
+  timer = setTimeout(
+    closeIfOver,
+    getRequestSecondsLeft(activeOrder) * 1000 + 6000
+  );
+
+  return () => {
+    clearTimeout(timer);
+    timer = null;
+  };
 }, [
   role,
   activeOrder.orderId,
-  activeOrder.partnerId,
+  activeOrder.broadcast,
   activeOrder.bookingStatus,
   activeOrder.createdAt
 ]);
 
-// MEMBER: cancel a request the partner hasn't accepted yet
+// MEMBER: cancel a request nobody has accepted yet
 const cancelBookingRequest = async () => {
-  const { orderId, partnerId } = activeOrder;
+  const { orderId } = activeOrder;
 
   if (!orderId || activeOrder.bookingStatus !== 'PENDING') {
     return;
   }
 
   try {
-    if (isFirebaseConfigured && db) {
-      if (!(await isOrderStillPending(orderId))) {
-        showToast('Your partner has already responded to this request.');
-        return;
-      }
+    await authorizedFetch(`/job-requests/${orderId}/cancel`, {
+      method: 'POST'
+    });
 
-      await expireBookingRequest(partnerId, orderId, 'WITHDRAWN');
-    }
-
-    setActiveOrder((prev) => ({
-      ...prev,
-      status: 'WITHDRAWN',
-      bookingStatus: 'WITHDRAWN'
-    }));
+    setActiveOrder((prev) =>
+      prev.orderId === orderId
+        ? { ...prev, status: 'WITHDRAWN', bookingStatus: 'WITHDRAWN' }
+        : prev
+    );
 
     showToast('Booking request cancelled.');
   } catch (error) {
     console.error('❌ Failed to cancel booking request:', error);
-    showToast('Could not cancel the request. Please try again.');
+    showToast(error.message || 'Could not cancel the request. Please try again.');
   }
 };
 
@@ -1986,10 +2005,13 @@ useEffect(() => {
   ) {
     setHasIncomingJob(false);
 
-    expireBookingRequest(
-      incomingJobDetails.partnerId,
-      incomingJobDetails.requestId
-    );
+    // Other partners may still be answering a job sent to everyone
+    if (!incomingJobDetails.isBroadcast) {
+      expireBookingRequest(
+        incomingJobDetails.partnerId,
+        incomingJobDetails.requestId
+      );
+    }
 
     showToast('Job request expired.');
   }
@@ -1998,6 +2020,9 @@ useEffect(() => {
 // ==========================================
 // PARTNER: LISTEN FOR INCOMING BOOKING REQUESTS
 // ==========================================
+// The request on screen, to notice when another partner takes it
+const shownRequestIdRef = useRef(null);
+
 useEffect(() => {
   // Only while a partner is signed in; logging out stops the listener
   if (
@@ -2053,6 +2078,12 @@ const requestsRef = ref(db, requestPath);
 
           syncPartnerReviews(data);
 
+          if (wasTakenByAnother(shownRequestIdRef.current, data)) {
+            showToast('Another partner accepted that job first.', 5000);
+          }
+
+          shownRequestIdRef.current = null;
+
           if (!data) {
             setHasIncomingJob(false);
             return;
@@ -2073,6 +2104,7 @@ const requestsRef = ref(db, requestPath);
           pendingRequests
             .filter(
               (request) =>
+                !isBroadcast(request) &&
                 getRequestSecondsLeft(request) === 0
             )
             .forEach((request) =>
@@ -2101,6 +2133,7 @@ const requestsRef = ref(db, requestPath);
           }
 
           const latestRequest = requests[0];
+          shownRequestIdRef.current = latestRequest.requestId;
 
           setIncomingJobDetails({
             requestId:
@@ -2111,6 +2144,11 @@ const requestsRef = ref(db, requestPath);
               latestRequest.category || 'Home Services',
             title:
               latestRequest.serviceTitle || 'Service Request',
+            description:
+              latestRequest.serviceDescription || '',
+            // Sent to every partner nearby; the first to accept gets it
+            isBroadcast:
+              isBroadcast(latestRequest),
             distance:
               latestRequest.distance || 'Nearby',
             etaMins:
@@ -3625,16 +3663,10 @@ const updatePartnerProfile = async (
   // Booking Helpers
   // =========================================================
 
-  const handleBookHelper = (
-    helperData = null
-  ) => {
-
-    if (helperData) {
-      setSelectedHelper(
-        helperData
-      );
-    }
-
+  // Open a job (a service row from the backend) to book it
+  const openJob = (service) => {
+    setSelectedService(toJob(service));
+    setCareHours(null);
     navigateTo('booking');
   };
 
@@ -3674,13 +3706,6 @@ const handleConfirmBooking = async () => {
   const bill = gstLines(servicePrice + Number(trustFee || 0), gstPercent);
   const finalTotal = bill.total;
 
-  const gstFields = {
-    gstPercent,
-    cgst: bill.cgst,
-    sgst: bill.sgst,
-    gstin: gstPercent ? gstin : ''
-  };
-
   const bookForError = bookForProblem(bookFor);
 
   if (bookForError) {
@@ -3691,446 +3716,94 @@ const handleConfirmBooking = async () => {
   // Set when booking for a guest, friend, relative or child
   const bookedFor = toBookedFor(bookFor);
 
-  // Nobody is left alone with a child unless their police check passed
-  if (
-    (selectedHelper?.requiresPoliceVerification ||
-      bookedFor?.relation === 'CHILD') &&
-    !selectedHelper?.policeVerified
-  ) {
-    showToast(
-      'For child care, please choose a police-verified helper.'
-    );
+  if (!selectedService?.id) {
+    showToast('Please choose a job first.');
     return;
   }
 
-  // Where the helper goes: the address given for the other person, else
-  // the place picked in the header
+  const scheduledAt = getScheduledTimestamp(selectedDate, selectedTime);
+
+  if (!scheduledAt) {
+    showToast('Please choose a date and time.');
+    return;
+  }
+
+  // Where the job is decides which partners hear about it. For someone
+  // else that is the address typed for them; otherwise the place picked in
+  // the header, or failing that wherever this phone is.
   const visitArea = bookedFor
     ? bookFor.address.trim()
     : location || 'Nearby';
 
-  const targetPartnerId =
-    selectedHelper?.partnerId ||
-    selectedHelper?.partner_id;
+  const visitCoords = bookedFor
+    ? await geocodeAddress(visitArea, userCoords)
+    : userCoords || (await detectPlaceName())?.coords;
 
-  if (!targetPartnerId) {
+  if (!visitCoords) {
     showToast(
-      'Please select a valid service partner first.'
+      bookedFor
+        ? "We couldn't find that address on the map. Please add the area and city."
+        : 'Please set your location at the top of the Home screen, so we can find partners near you.',
+      5000
     );
     return;
   }
 
-  if (!selectedService || !selectedHelper) {
-    showToast(
-      'Please select a service and partner first.'
-    );
-    return;
-  }
-
-  // The helper list can be minutes old; don't book a partner who has
-  // since gone offline. A failed check doesn't block the booking.
-  try {
-    const partner = await authorizedFetchOrNull(
-      `/partners/${targetPartnerId}`
-    );
-
-    if (partner && !partner.is_online) {
-      showToast(
-        `${selectedHelper.name || 'This partner'} just went offline. Please choose another helper.`
-      );
-      return;
-    }
-  } catch (error) {
-    console.error('Failed to check partner status:', error);
-  }
-
-  // Generate a request ID and write the request to Firebase.
-  // The initial status must remain PENDING until the partner accepts.
-  let createdRequestId = null;
-  let safetyPin = null;
-
-  // The number for the tracking card's call button. It isn't in the
-  // home-screen listing any more - handing every partner's phone to
-  // everyone who opens the app is what that used to mean - so it's
-  // asked for here, for this one partner, now that they're being
-  // booked. A failure only costs the call button.
-  let helperPhone = '';
+  // The server finds the partners, sends the job to all of them and writes
+  // the live order. The first partner to accept is linked to it.
+  let order;
 
   try {
-    helperPhone =
-      (await authorizedFetch(`/partners/${targetPartnerId}/contact`))
-        ?.phone || '';
+    ({ order } = await authorizedFetch('/job-requests', {
+      method: 'POST',
+      body: JSON.stringify({
+        service_id: selectedService.id,
+        latitude: visitCoords.lat,
+        longitude: visitCoords.lng,
+        area: visitArea,
+        scheduled_at: scheduledAt,
+        scheduled_label: [selectedDate, selectedTime].join(', '),
+        duration_minutes: durationMinutes,
+        booked_for: bookedFor,
+        expected_total: finalTotal
+      })
+    }));
   } catch (error) {
-    console.warn('Could not load partner contact:', error.message);
-  }
-
-  // The partner's real details, shown on the customer's tracking card
-  const helperDetails = {
-    helperAvatar:
-      selectedHelper?.avatar && selectedHelper.avatar !== '/logo.svg'
-        ? selectedHelper.avatar
-        : '',
-    helperRating: Number(selectedHelper?.rating || 0),
-    helperPhone,
-    helperVehicle: selectedHelper?.vehicle || '',
-    helperVehicleNumber: selectedHelper?.vehicleNumber || '',
-    // Staff approved all their ID documents (the Verified Partner tag);
-    // the police check is a separate badge
-    helperVerified: Boolean(selectedHelper?.isVerified),
-    helperPoliceVerified: Boolean(selectedHelper?.policeVerified)
-  };
-
-  if (isFirebaseConfigured && db) {
-    try {
-      const requestRef = push(
-        ref(
-          db,
-          `bookingRequests/${targetPartnerId}`
-        )
-      );
-
-      const bookingRequest = {
-  status: 'PENDING',
-  bookingStatus: 'PENDING',
-  paymentStatus: 'PENDING',
-
-        orderId:
-          requestRef.key,
-
-        partnerId:
-          targetPartnerId,
-
-        customerId:
-          userProfile?.id ||
-          authUser?.uid ||
-          null,
-
-        customerFirebaseUid:
-          authUser?.uid ||
-          null,
-
-        customerName:
-          userProfile?.name ||
-          authUser?.displayName ||
-          'GigEzee Customer',
-
-        customerEmail:
-          userProfile?.email ||
-          authUser?.email ||
-          '',
-
-        customerPhone:
-          userProfile?.phone ||
-          '',
-
-        customerAvatar:
-          userProfile?.avatar ||
-          authUser?.photoURL ||
-          '',
-
-        customerRating: 5,
-
-        bookedFor,
-        durationMinutes,
-
-        serviceId:
-          selectedService?.id || null,
-
-        serviceTitle:
-          selectedService.title,
-
-        category:
-          selectedService.tag ||
-          'Home Services',
-
-        payout:
-          finalTotal,
-
-        // What the partner's share is worked out from
-        servicePrice,
-
-        distance:
-          selectedHelper?.distance ||
-          'Nearby',
-
-        etaMins: 7,
-
-        area:
-          visitArea,
-
-        // Lets the partner see the visit time and spot clashes
-        scheduledAt: getScheduledTimestamp(
-          selectedDate,
-          selectedTime
-        ),
-
-        scheduledLabel: [selectedDate, selectedTime]
-          .filter(Boolean)
-          .join(', '),
-
-        createdAt:
-          Date.now(),
-
-        expiresIn: 105
-      };
-
-      await set(requestRef, bookingRequest);
-
-      createdRequestId = requestRef.key;
-
-      // One canonical order is shared by the customer and partner.
-      // Older flow: the code rotates on the customer's phone once the
-      // partner accepts. Server flow: no code is ever written to the order;
-      // the backend issues and checks them (backend/app/otp.py).
-      const useServerCodes = serverOtp;
-      safetyPin = useServerCodes ? null : generateOtp();
-
-      await set(
-        ref(
-          db,
-          `orders/${toDbKey(createdRequestId)}`
-        ),
-        {
-          orderId: createdRequestId,
-          requestId: createdRequestId,
-          partnerId: targetPartnerId,
-          customerId:
-            userProfile?.id ||
-            authUser?.uid ||
-            null,
-          // The database rules let only this sign-in and the partner read
-          // or change the order (firebase/database.rules.json)
-          customerUid: authUser?.uid || null,
-          customerName:
-            userProfile?.name ||
-            authUser?.displayName ||
-            'GigEzee Customer',
-          customerAvatar:
-            userProfile?.avatar ||
-            authUser?.photoURL ||
-            '',
-          // The partner calls the member to get the arrival code when
-          // the person at home doesn't have the app (e.g. a child)
-          customerPhone: userProfile?.phone || '',
-          bookedFor,
-          durationMinutes,
-          helperName: selectedHelper.name,
-          ...helperDetails,
-          serviceTitle: selectedService.title,
-          serviceId: selectedService?.id || null,
-          category:
-            selectedService?.tag ||
-            'Home Services',
-          totalAmount: finalTotal,
-          // The bill as booked, before GST; approved extra parts are
-          // added to it and GST goes on top of the lot
-          baseAmount: bill.taxable,
-          servicePrice,
-          trustFee: Number(trustFee || 0),
-          ...gstFields,
-          totalPaid: 0,
-          paymentStatus: 'PENDING',
-          bookingStatus: 'PENDING',
-          status: 'PENDING',
-          serviceStatus: 'pending',
-          currentStep: 1,
-          ...(useServerCodes ? { otpMode: 'server' } : { safetyPin }),
-          completionOtp: null,
-          etaMinutes: 12,
-          area: visitArea,
-          scheduledAt: getScheduledTimestamp(
-            selectedDate,
-            selectedTime
-          ),
-          scheduledLabel: [selectedDate, selectedTime]
-            .filter(Boolean)
-            .join(', '),
-          createdAt: Date.now()
-        }
-      );
-
-      // Hand the photo and the causes to check over to the partner who
-      // takes this job. A failure here never undoes the booking - the
-      // member still gets their helper, just without the AI's notes.
-      if (diagnosis?.id) {
-        try {
-          await attachDiagnosisToOrder(diagnosis.id, createdRequestId);
-        } catch (error) {
-          console.error('Could not attach the diagnosis:', error);
-        }
-
-        setDiagnosis(null);
-      }
-
-      // Save where the customer is so the partner can navigate there:
-      // the place picked in the header, else the device GPS (in the
-      // background; the booking never waits on it). When booking for
-      // someone else, the job is at the address typed for them: look it
-      // up on the map, and if that fails save nothing so the partner
-      // navigates by the address text instead of to the member.
-      if (bookedFor) {
-        const orderIdForLocation = createdRequestId;
-
-        geocodeAddress(visitArea, userCoords).then((coords) => {
-          if (!coords) return;
-
-          return update(
-            ref(db, `orders/${toDbKey(orderIdForLocation)}`),
-            { customerLat: coords.lat, customerLng: coords.lng }
-          );
-        }).catch((error) => {
-          console.error('❌ Failed to save visit location:', error);
-        });
-      } else if (userCoords) {
-        update(
-          ref(db, `orders/${toDbKey(createdRequestId)}`),
-          { customerLat: userCoords.lat, customerLng: userCoords.lng }
-        ).catch((error) => {
-          console.error('❌ Failed to save customer location:', error);
-        });
-      } else if (navigator.geolocation) {
-        const orderIdForLocation = createdRequestId;
-
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            update(
-              ref(
-                db,
-                `orders/${toDbKey(orderIdForLocation)}`
-              ),
-              {
-                customerLat: pos.coords.latitude,
-                customerLng: pos.coords.longitude
-              }
-            ).catch((error) => {
-              console.error(
-                '❌ Failed to save customer location:',
-                error
-              );
-            });
-          },
-          (error) => {
-            // The partner falls back to navigating by area name
-            console.warn(
-              'Customer location unavailable:',
-              error?.message
-            );
-          },
-          {
-            enableHighAccuracy: true,
-            timeout: 15000,
-            maximumAge: 60000
-          }
-        );
-      }
-
-      console.log(
-        '✅ BOOKING REQUEST SAVED AS PENDING:',
-        {
-          requestId: createdRequestId,
-          partnerId: targetPartnerId,
-          status: bookingRequest.status
-        }
-      );
-    } catch (error) {
-      console.error(
-        '❌ FAILED TO SEND BOOKING REQUEST:',
-        error
-      );
-
-      console.error(
-        'Firebase error code:',
-        error?.code
-      );
-
-      console.error(
-        'Firebase error message:',
-        error?.message
-      );
-
-      showToast(
-        `Booking failed: ${
-          error?.message || 'Unknown Firebase error'
-        }`
-      );
-
-      return;
-    }
-  } else {
-    console.error(
-      '❌ Firebase is not configured; booking was not saved remotely.'
-    );
-
+    console.error('Booking request failed:', error);
     showToast(
-      'Unable to send booking request. Please check your connection and try again.'
+      error.message || 'Unable to send your request. Please try again.',
+      5000
     );
-
     return;
   }
 
-  // A new booking starts from a blank order, so nothing from the
-  // previous one (extra parts, rating, codes) carries over on screen
-  setActiveOrder(EMPTY_ORDER);
+  // Hand the photo and the causes to check over to the partner who
+  // takes this job. A failure here never undoes the booking - the
+  // member still gets their partner, just without the AI's notes.
+  if (diagnosis?.id) {
+    attachDiagnosisToOrder(diagnosis.id, order.orderId).catch((error) => {
+      console.error('Could not attach the diagnosis:', error);
+    });
 
-  // IMPORTANT:
-  // The request remains pending until the partner accepts it.
-  updateActiveOrder({
-    orderId:
-      createdRequestId ||
-      activeOrder?.orderId,
+    setDiagnosis(null);
+  }
 
-    requestId:
-      createdRequestId,
-
-    partnerId:
-      targetPartnerId,
-
-    helperName:
-      selectedHelper.name,
-
-    ...helperDetails,
-
-    serviceTitle:
-      selectedService.title,
-
-    status: 'PENDING',
-    bookingStatus: 'PENDING',
-    serviceStatus: 'pending',
-    currentStep: 1,
-
-    safetyPin,
-    completionOtp: null,
-
-    paymentStatus: 'PENDING',
-    totalPaid: 0,
-    totalAmount: finalTotal,
-    baseAmount: bill.taxable,
-    servicePrice,
-    trustFee: Number(trustFee || 0),
-    ...gstFields,
-
-    bookedFor,
-    durationMinutes,
-
-    etaMinutes: 12,
-
-    rating: null,
-    feedback: ''
-  });
+  // Starts from a blank order, so nothing from the previous booking (extra
+  // parts, rating, codes) carries over on screen
+  setActiveOrder({ ...EMPTY_ORDER, ...order });
 
   // The next booking starts as one for the member themselves
   setBookFor(EMPTY_BOOK_FOR);
   setCareHours(null);
 
-  // Member notification: request sent, awaiting partner response.
   addNotification(
     'member',
     {
       title: 'Request Sent',
 
       desc: bookedFor
-        ? `Your request for ${bookedFor.name} (${relationLabel(bookedFor.relation)}) has been sent to ${selectedHelper.name}. Waiting for the partner to accept.`
-        : `Your booking request has been sent to ${selectedHelper.name}. Waiting for the partner to accept.`,
+        ? `Your ${order.serviceTitle} request for ${bookedFor.name} (${relationLabel(bookedFor.relation)}) has been sent to partners nearby.`
+        : `Your ${order.serviceTitle} request has been sent to partners nearby.`,
 
       screen: 'tracking',
 
@@ -4138,29 +3811,12 @@ const handleConfirmBooking = async () => {
     }
   );
 
-  // Keep the partner notification, but do not mark their
-  // incoming-job state as accepted or active here.
-  addNotification(
-    'partner',
-    {
-      title: 'New Request Nearby!',
+  showToast('Request sent to partners near you. The first to accept gets the job.');
 
-      desc:
-        `${selectedService.title} • Accept or reject within 01:45`
-    }
+  navigateTo(
+    'tracking',
+    'requests'
   );
-
-  showToast(
-    `Booking request sent to ${selectedHelper.name}! Waiting for acceptance...`
-  );
-
-  // Navigate to tracking after the request has been saved.
-  setTimeout(() => {
-    navigateTo(
-      'tracking',
-      'requests'
-    );
-  }, 1200);
 
   return true;
 };
@@ -4719,9 +4375,8 @@ const markPaymentCompleted = (paymentResponse = {}) => {
 
     finishActiveOrder();
 
-    // Back to the beginning: no helper, service, slot or "booking for"
+    // Back to the beginning: no job, slot or "booking for"
     // details carried over from this booking
-    setSelectedHelper(EMPTY_HELPER);
     setSelectedService(EMPTY_SERVICE);
     setSelectedDate(todayLabel());
     setSelectedTime('');
@@ -4792,8 +4447,8 @@ const markPaymentCompleted = (paymentResponse = {}) => {
 
       showToast(
         newState
-          ? `You are now ONLINE. Receiving local orders within ${partnerStats.serviceRadiusKm || 5}km.`
-          : "You are now OFFLINE. Customers won't see you until you go online."
+          ? `You are now ONLINE. Receiving local orders within ${Math.min(partnerStats.serviceRadiusKm || 5, jobRadiusKm)} km.`
+          : "You are now OFFLINE. You won't get new jobs until you go online."
       );
     } catch (error) {
       console.error('Failed to update online status:', error);
@@ -4805,6 +4460,40 @@ const markPaymentCompleted = (paymentResponse = {}) => {
   // =========================================================
 // Accept / Decline Job
 // =========================================================
+
+// The accepted job becomes the one on screen; its order listener then
+// fills in the rest (address, phone number)
+const openAcceptedJob = (requestId, partnerId, acceptedPartnerName) => {
+  setHasIncomingJob(false);
+
+  // A different job starts clean, without the last job's extra costs
+  setActiveOrder((prev) => ({
+    ...(prev.orderId === requestId ? prev : EMPTY_ORDER),
+    orderId: requestId,
+    requestId,
+    partnerId,
+    helperName: acceptedPartnerName,
+    customerName: incomingJobDetails.customerName,
+    customerAvatar: incomingJobDetails.customerAvatar,
+    bookingStatus: 'ACCEPTED',
+    status: 'ACCEPTED',
+    currentStep: 3,
+    serviceStatus: 'en_route',
+    etaMinutes: 12
+  }));
+
+  setChatPartner({
+    name: incomingJobDetails.customerName || 'GigEzee Customer',
+    avatar: incomingJobDetails.customerAvatar || '',
+    customerId: incomingJobDetails.customerId
+  });
+
+  // The member is notified by their own Firebase order listener
+
+  showToast(
+    `Job accepted! ${acceptedPartnerName} is on the way.`
+  );
+};
 
 const acceptIncomingJob = async () => {
   const requestId =
@@ -4825,6 +4514,22 @@ const acceptIncomingJob = async () => {
     partnerProfile?.name?.trim() ||
     authUser?.displayName?.trim() ||
     'GigEzee Partner';
+
+  // Sent to everyone nearby: the server decides who was first, and checks
+  // this partner is free
+  if (incomingJobDetails.isBroadcast) {
+    try {
+      await authorizedFetch(`/job-requests/${requestId}/accept`, {
+        method: 'POST'
+      });
+    } catch (error) {
+      showToast(error.message || 'Unable to accept this job. Please try again.', 5000);
+      return;
+    }
+
+    openAcceptedJob(requestId, partnerId, acceptedPartnerName);
+    return;
+  }
 
   // Never accept a job that overlaps one the partner already has
   const requestedStart = Number(incomingJobDetails?.scheduledAt);
@@ -4905,35 +4610,7 @@ etaMinutes: 12,
       );
     }
 
-    setHasIncomingJob(false);
-
-    // A different job starts clean, without the last job's extra costs
-    setActiveOrder((prev) => ({
-      ...(prev.orderId === requestId ? prev : EMPTY_ORDER),
-      orderId: requestId,
-      requestId,
-      partnerId,
-      helperName: acceptedPartnerName,
-      customerName: incomingJobDetails.customerName,
-      customerAvatar: incomingJobDetails.customerAvatar,
-      bookingStatus: 'ACCEPTED',
-      status: 'ACCEPTED',
-      currentStep: 3,
-serviceStatus: 'en_route',
-etaMinutes: 12,
-    }));
-
-    setChatPartner({
-      name: incomingJobDetails.customerName || 'GigEzee Customer',
-      avatar: incomingJobDetails.customerAvatar || '',
-      customerId: incomingJobDetails.customerId
-    });
-
-    // The member is notified by their own Firebase order listener
-
-    showToast(
-      `Job accepted! ${acceptedPartnerName} is on the way.`
-    );
+    openAcceptedJob(requestId, partnerId, acceptedPartnerName);
   } catch (error) {
     console.error(
       '❌ Failed to accept booking:',
@@ -4955,7 +4632,16 @@ const declineIncomingJob = async () => {
     incomingJobDetails?.partnerId ||
     partnerProfile?.id;
 
-  if (requestId && isFirebaseConfigured && db) {
+  if (requestId && incomingJobDetails.isBroadcast) {
+    try {
+      await authorizedFetch(`/job-requests/${requestId}/decline`, {
+        method: 'POST'
+      });
+    } catch (error) {
+      showToast(error.message || 'Unable to decline this request.');
+      return;
+    }
+  } else if (requestId && isFirebaseConfigured && db) {
     try {
       await update(
         ref(
@@ -5183,11 +4869,8 @@ return (
 
       changePassword,
 
-      selectedHelper,
-      setSelectedHelper,
 
       selectedService,
-      setSelectedService,
 
       selectedDate,
       setSelectedDate,
@@ -5208,6 +4891,7 @@ return (
       platformCommissionPercent,
       gstPercent,
       gstin,
+      jobRadiusKm,
       appContent,
       // Re-read fees and app text after staff change them
       loadAppSettings,
@@ -5265,7 +4949,7 @@ return (
       navigateTo,
 
 
-      handleBookHelper,
+      openJob,
 
       handleProceedToPayment,
       handleConfirmBooking,

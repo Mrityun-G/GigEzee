@@ -501,6 +501,8 @@ TABLE_NOTES = {
     "services": "The service catalogue shown on Home",
     "partner_services": "Which services each partner offers, at what price",
     "bookings": "Every booking request and job",
+    "job_requests": "Jobs customers asked nearby partners for, and how each ended",
+    "job_offers": "Which partners each job was sent to, and what they answered",
     "booking_details": "Firebase order link, bill, payment and split for each booking",
     "booking_extra_charges": "Extra parts partners asked customers to approve",
     "booking_recipients": "Who a booking was for, when not the customer",

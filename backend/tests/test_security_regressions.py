@@ -105,7 +105,7 @@ admin_sessions.REQUIRED = True
 from app.routers import (
     admin_core, admin_dashboard, admin_disputes, admin_evidence, admin_finance, admin_insight,
     admin_jobs, admin_money, admin_ops, admin_people, app_config as config_r, booking, booking_sync,
-    client_errors, diagnosis, emergency, escalations, ivr, jobs, me, partner, partner_service,
+    client_errors, diagnosis, emergency, escalations, ivr, job_requests, jobs, me, partner, partner_service,
     payment, payouts, photo, review, service, speech, user,
 )
 
@@ -127,7 +127,7 @@ payment.RAZORPAY_KEY_ID = "rzp_test_x"
 ROUTERS = (user, partner, service, partner_service, booking, review, emergency, booking_sync, payment,
            payouts, escalations, ivr, photo, diagnosis, me, config_r, client_errors, speech, jobs,
            admin_core, admin_people, admin_ops, admin_money, admin_insight, admin_jobs, admin_evidence,
-           admin_finance, admin_disputes, admin_dashboard)
+           admin_finance, admin_disputes, admin_dashboard, job_requests)
 
 api = FastAPI()
 for module in ROUTERS:

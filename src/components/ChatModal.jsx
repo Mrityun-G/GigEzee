@@ -51,7 +51,7 @@ export const ChatModal = () => {
   // The other person on the active booking: the partner for a member,
   // the customer for a partner. Used when the chat was opened without a
   // contact (e.g. from the bottom Chat tab).
-  const orderContact = activeOrder?.orderId
+  const orderContact = activeOrder?.orderId && activeOrder.partnerId
     ? myRole === 'member'
       ? {
           name: activeOrder.helperName,

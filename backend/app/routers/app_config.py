@@ -40,6 +40,8 @@ def public_config():
         "phone_booking_number": IVR_PHONE_NUMBER,
         # New bookings use backend-issued arrival and completion codes when
         # this server can update the live orders (app/otp.py)
+        # How far around the customer a job is offered to partners
+        "job_radius_km": setting("job_radius_km"),
         "server_otp": lifecycle.live_orders_available(),
         "otp_expiry_minutes": setting("otp_expiry_minutes"),
         "evidence_min_before": setting("evidence_min_before"),

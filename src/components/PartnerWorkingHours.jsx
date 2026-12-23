@@ -103,8 +103,8 @@ const DayOffChips = ({ days, onRemove }) => (
 );
 
 // Partner home tab: the days and times they work and their days off.
-// Customers see these on the partner's card and can only book inside
-// them; without any set, the partner can be booked at any standard time.
+// Jobs outside them aren't sent to the partner; without any set, the
+// partner gets jobs at any standard time.
 export const PartnerWorkingHours = () => {
   const { partnerStats, saveWorkingHours, showToast } = useApp();
 
@@ -207,7 +207,7 @@ export const PartnerWorkingHours = () => {
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-bold text-[#0b1c30]">My Working Hours</h2>
           <p className="text-[11px] text-[#5a4136] leading-snug">
-            Customers see these and can only book you inside them
+            Jobs are only sent to you inside these hours
           </p>
         </div>
 
@@ -227,7 +227,7 @@ export const PartnerWorkingHours = () => {
         </div>
       ) : (
         <p className="rounded-xl bg-[#fff8f4] p-3 text-[11px] text-[#5a4136] leading-relaxed">
-          Not set yet, so customers can book you at any time from 8 AM to
+          Not set yet, so you can get jobs at any time from 8 AM to
           8 PM. Set your hours so you only get jobs when you work.
         </p>
       )}

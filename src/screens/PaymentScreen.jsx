@@ -6,7 +6,6 @@ import { formatRupees, gstLines, halfRate } from '../lib/tax';
 
 export const PaymentScreen = () => {
   const {
-    selectedHelper,
     selectedService,
     trustFee,
     gstPercent,
@@ -351,7 +350,7 @@ export const PaymentScreen = () => {
           </h1>
 
           <p className="mt-1 text-xs text-slate-300">
-            {selectedService.title} with {selectedHelper.name}
+            {`${activeOrder.serviceTitle || 'Your booking'} with ${activeOrder.helperName || 'your partner'}`}
           </p>
 
         </div>

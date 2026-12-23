@@ -1,5 +1,5 @@
 // Turns a spoken request ("I need a plumber, the water is leaking") into
-// one of GigEzee's services, and picks the best partner for it.
+// one of GigEzee's jobs.
 // Runs entirely in the browser: no extra API calls or cost per request.
 
 // Keys are service titles in the backend's services table (a renamed
@@ -110,43 +110,3 @@ export const detectService = (spokenText) => {
 
   return best;
 };
-
-// Ratings from a handful of reviews are pulled towards a typical 3.5,
-// so one 5-star review doesn't beat a steady 4.6 from 40 jobs
-const PRIOR_RATING = 3.5;
-const PRIOR_REVIEWS = 5;
-
-const helperScore = (helper) => {
-  const reviews = Number(helper.reviewsCount || 0);
-  const rating = Number(helper.rating || 0);
-
-  const adjustedRating =
-    (rating * reviews + PRIOR_RATING * PRIOR_REVIEWS) /
-    (reviews + PRIOR_REVIEWS);
-
-  return (
-    adjustedRating -
-    reliabilityPenalty(helper) +
-    (helper.policeVerified ? 0.4 : 0) +
-    (helper.isVerified ? 0.3 : 0) +
-    (helper.isOnline ? 0.2 : 0) +
-    Number(helper.completionRate || 0) / 500
-  );
-};
-
-/**
- * Rating points lost for escalations on the partner's record: every 20
- * reliability points below 100 (one strike) cost a full star.
- */
-export const reliabilityPenalty = (helper) =>
-  (100 - Number(helper.reliabilityScore ?? 100)) / 20;
-
-/** The best partner offering the given service, or null. */
-export const pickBestHelper = (helpers, serviceTitle) =>
-  helpers
-    .filter((helper) => helper.serviceTitle === serviceTitle)
-    .reduce(
-      (best, helper) =>
-        !best || helperScore(helper) > helperScore(best) ? helper : best,
-      null
-    );

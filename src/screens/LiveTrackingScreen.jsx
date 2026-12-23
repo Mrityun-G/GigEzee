@@ -11,6 +11,7 @@ import { relationLabel } from '../lib/bookFor';
 import { CustomerCodePanel } from '../components/CustomerCodePanel';
 import { safePhotoLink } from '../lib/repairPhoto';
 import { isPartnerAtDoor } from '../lib/orderStatus';
+import { unansweredMessage } from '../lib/jobs';
 
 export const LiveTrackingScreen = () => {
   const {
@@ -56,6 +57,8 @@ export const LiveTrackingScreen = () => {
     ? `${liveEtaMinutes} mins away${liveDistanceKm != null ? ` (${liveDistanceKm.toFixed(1)} km)` : ''}`
     : null;
 
+  // Sent to every partner nearby, and nobody has accepted it yet
+  const hasPartner = Boolean(activeOrder.partnerId);
   const helperName = activeOrder.helperName || 'Your partner';
   const isPaid = activeOrder.paymentStatus === 'PAID';
   const isWithdrawn = activeOrder.bookingStatus === 'WITHDRAWN';
@@ -70,7 +73,9 @@ export const LiveTrackingScreen = () => {
   const [isFinishing, setIsFinishing] = useState(false);
 
   const handleCancelRequest = async () => {
-    if (!window.confirm(`Cancel your request to ${helperName}?`)) return;
+    if (!window.confirm(
+      hasPartner ? `Cancel your request to ${helperName}?` : 'Cancel this request?'
+    )) return;
     setIsCancelling(true);
     await cancelBookingRequest();
     setIsCancelling(false);
@@ -133,9 +138,15 @@ export const LiveTrackingScreen = () => {
       desc: isWithdrawn
         ? 'You cancelled this request.'
         : isClosed
-        ? `${helperName} couldn't take this request.`
+        ? hasPartner
+          ? `${helperName} couldn't take this request.`
+          : 'No partner took this request.'
+        : !hasPartner
+        ? 'Sent to partners online near you. The first to accept gets the job.'
         : activeOrder.currentStep <= 1
         ? `Waiting for ${helperName} to accept your request.`
+        : activeOrder.broadcast
+        ? 'Sent to partners online near you.'
         : `Request sent to ${helperName}.`
     },
     {
@@ -184,13 +195,13 @@ export const LiveTrackingScreen = () => {
           </div>
           <h1 className="text-base font-extrabold text-[#0b1c30]">No active booking</h1>
           <p className="text-xs text-slate-500">
-            Book a helper from Home and you can follow the job here. Past bills are in Profile → Billing History.
+            Book a job from Home and you can follow the job here. Past bills are in Profile → Billing History.
           </p>
           <button
             onClick={() => navigateTo('home', 'home')}
             className="mt-1 px-5 py-2.5 rounded-full bg-[#ff6a00] hover:bg-[#a14000] text-white text-xs font-bold shadow-md active:scale-95 transition-all"
           >
-            Find a helper
+            Choose a job
           </button>
         </main>
 
@@ -222,6 +233,8 @@ export const LiveTrackingScreen = () => {
                   ? 'Request cancelled'
                   : isClosed
                   ? 'Request not accepted'
+                  : !hasPartner
+                  ? 'Finding a partner for you…'
                   : partnerAtDoor
                   ? `${helperName} has arrived!`
                   : activeOrder.currentStep === 3
@@ -236,7 +249,11 @@ export const LiveTrackingScreen = () => {
                 {isWithdrawn
                   ? 'You cancelled this request. Book again whenever you are ready.'
                   : isClosed
-                  ? `${helperName} couldn't take this booking. Please book another helper.`
+                  ? hasPartner
+                    ? `${helperName} couldn't take this booking. Please book again.`
+                    : unansweredMessage(activeOrder.bookingStatus)
+                  : !hasPartner
+                  ? "Your request is with partners near you. We'll tell you as soon as one accepts."
                   : partnerAtDoor
                   ? 'Arrival code verified. Work starts once they photograph the problem.'
                   : activeOrder.currentStep === 3
@@ -528,7 +545,29 @@ export const LiveTrackingScreen = () => {
             </div>
           )}
 
+          {/* No partner yet: what was asked for */}
+          {!hasPartner && !isClosed && (
+            <div className="bg-white rounded-2xl p-4 shadow-sm flex flex-col gap-3 border border-slate-100">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold text-[#0b1c30]">{activeOrder.serviceTitle}</h2>
+                  <p className="text-xs text-[#5a4136] mt-0.5">
+                    {activeOrder.scheduledLabel}
+                  </p>
+                </div>
+                <span className="text-sm font-extrabold text-[#a14000] shrink-0">
+                  {`₹${Number(activeOrder.totalAmount || 0).toLocaleString('en-IN')}`}
+                </span>
+              </div>
+
+              <p className="text-[11px] text-slate-500">
+                Their name, photo and phone number appear here once they accept.
+              </p>
+            </div>
+          )}
+
           {/* Live Helper Card with Safety PIN */}
+          {hasPartner && (
           <div className="bg-white rounded-2xl p-4 shadow-sm flex flex-col gap-3 relative overflow-hidden border border-slate-100">
             {/* Profile row */}
             <div className="flex items-center gap-3">
@@ -639,9 +678,9 @@ export const LiveTrackingScreen = () => {
                   <br />
                   {activeOrder.currentStep >= 4
                     ? serverCodes
-                      ? 'The helper is with them now. When the job is done, give the helper the completion code shown below.'
-                      : 'The helper is with them now. Ask for the completion code when the job is done.'
-                    : 'The helper will call you on arrival. Share the code below only once you have confirmed they are at the door.'}
+                      ? 'The partner is with them now. When the job is done, give the partner the completion code shown below.'
+                      : 'The partner is with them now. Ask for the completion code when the job is done.'
+                    : 'The partner will call you on arrival. Share the code below only once you have confirmed they are at the door.'}
                 </p>
               </div>
             )}
@@ -689,6 +728,7 @@ export const LiveTrackingScreen = () => {
             </div>
             )}
           </div>
+          )}
 
           {/* Completion code, server-issued: the customer gives it to the partner */}
           {serverCodes && activeOrder.currentStep === 4 && (
@@ -734,6 +774,7 @@ export const LiveTrackingScreen = () => {
           )}
 
           {/* Live GPS Map Card */}
+          {hasPartner && (
           <div
             className={`relative w-full rounded-2xl overflow-hidden shadow-xs flex flex-col justify-end p-3 border border-slate-200 transition-[height] duration-300 ${
               mapExpanded ? 'h-[420px]' : 'h-44'
@@ -779,6 +820,7 @@ export const LiveTrackingScreen = () => {
               </button>
             </div>
           </div>
+          )}
 
           {/* Interactive Status Stepper */}
           <div className="bg-white rounded-2xl p-4 shadow-xs flex flex-col gap-3 border border-slate-100">

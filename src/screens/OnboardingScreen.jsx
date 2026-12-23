@@ -189,7 +189,7 @@ export const OnboardingScreen = () => {
       blurb={
         isPartner
           ? 'Customers call this number when they book you. It is only shared once a job is confirmed.'
-          : 'Your helper calls this number when they are on the way. It is only shared once you book.'
+          : 'Your partner calls this number when they are on the way. It is only shared once they accept your booking.'
       }
     >
       <label className="block">
@@ -226,7 +226,7 @@ export const OnboardingScreen = () => {
       blurb={
         isPartner
           ? 'We show your jobs from this area first. You can set how far you travel from your dashboard.'
-          : 'We use this to show helpers closest to you. You can change it from the top of the Home screen.'
+          : 'We use this to send your booking to partners close to you. You can change it from the top of the Home screen.'
       }
     >
       <label className="block">
@@ -314,12 +314,12 @@ export const OnboardingScreen = () => {
       <div className="space-y-2.5">
         {[
           {
-            title: 'Every helper is verified',
+            title: 'Every partner is verified',
             body: 'We check identity documents before anyone can take a job.'
           },
           {
             title: 'Share your PIN only at the door',
-            body: 'Give the 4-digit safety PIN to your helper when they have arrived — never before.'
+            body: 'Give the 4-digit safety PIN to your partner when they have arrived — never before.'
           },
           {
             title: 'The price you see is the price you pay',
