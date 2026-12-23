@@ -720,6 +720,54 @@ with TestSession() as s:
     got = s.query(Notification).filter(Notification.user_id == MEENA, Notification.title == "Hello from GigEzee").count()
 check("...it lands in their bell list", got == 1, got)
 
+# ---------- Missing phone numbers ----------
+from app import messaging
+from app.phone_numbers import mobile_digits
+
+check("mobile numbers are read however they are written",
+      [mobile_digits(p) for p in ("+91 98765 43210", "09876543210", "98765-43210")] == ["9876543210"] * 3)
+check("...and anything else is not a number",
+      [mobile_digits(p) for p in (None, "", "12345", "1234567890", "98765432101")] == [None] * 5)
+
+with TestSession() as s:
+    s.query(User).filter(User.firebase_uid == "dev-uid").one().notifications_enabled = False
+    s.query(User).filter(User.firebase_uid == "late-uid").one().account_status = "SUSPENDED"
+    s.commit()
+
+as_user("viewer-uid")
+r = client.get("/admin/notifications/missing-phone")
+missing = r.json()
+r = client.get("/admin/users?missing_phone=true&page_size=100")
+listed = {u["name"] for u in r.json()["items"]}
+check("the user list can show only people without a number",
+      {"Arun", "Sita", "Dev"} <= listed and not listed & {"Meena", "Ravi", "Phone customer 0001", "Late Owner"}, listed)
+check("...and the count agrees with it",
+      missing["partners"] == 2 and missing["customers"] + 2 == len(listed) and missing["notifications_off"] == 1,
+      (missing, listed))
+r = client.post("/admin/notifications/missing-phone")
+check("a viewer can't send the phone reminder (403)", r.status_code == 403, r.status_code)
+
+as_user("support-uid")
+mails = []
+real_email_on, real_sender = messaging.email_on, messaging.email_sender
+messaging.email_on = lambda: True
+messaging.email_sender = lambda to, subject, body: mails.append(to)
+r = client.post("/admin/notifications/missing-phone")
+messaging.email_on, messaging.email_sender = real_email_on, real_sender
+check("support reminds everyone without a number, except those with notifications off",
+      r.status_code == 200 and r.json()["sent"] == len(listed) - 1, r.text)
+check("...by email too", len(mails) == len(listed) - 1 and "sita@example.com" in mails
+      and not {"dev@example.com", "meena@example.com"} & set(mails), mails)
+with TestSession() as s:
+    got = {(u.name, n.target, n.screen) for n, u in s.query(Notification, User).join(User, User.id == Notification.user_id)
+           .filter(Notification.title == "Please add your phone number")}
+check("...it opens Edit Profile in the right app",
+      {("Sita", "partner", "editProfile"), ("Arun", "member", "editProfile")} <= got and len(got) == len(listed) - 1, got)
+
+with TestSession() as s:
+    s.query(User).filter(User.firebase_uid == "late-uid").one().account_status = "ACTIVE"
+    s.commit()
+
 # ---------- Marketing ----------
 as_user("viewer-uid")
 r = client.get("/admin/marketing")

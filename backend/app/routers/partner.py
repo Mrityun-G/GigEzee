@@ -23,6 +23,7 @@ from app.file_checks import read_checked, safe_file_name
 from app.presence import is_present, mark_seen
 from app.firebase_rtdb import link_partner_owner
 from app.models.partner import Partner
+from app.phone_numbers import mobile_digits
 from app.models.user import User
 from app.models.partner_document import ID_DOCUMENT_TYPES, PartnerDocument
 from app.models.booking import Booking
@@ -539,6 +540,13 @@ def update_online_status(
         raise HTTPException(
             status_code=403,
             detail="Your account is suspended, so you can't go online yet"
+        )
+
+    # Customers call this number once they book
+    if data.is_online and mobile_digits(owner.phone) is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Add your mobile number in Edit Profile before you go online"
         )
 
     partner.is_online = data.is_online

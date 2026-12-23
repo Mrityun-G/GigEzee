@@ -3,6 +3,8 @@ import { AppProvider, useApp, PORTAL } from './context/AppContext';
 import { MobileFrame } from './components/MobileFrame';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { VerifyEmailBanner } from './components/VerifyEmailBanner';
+import { PhoneRequired } from './components/PhoneRequired';
+import { needsPhone } from './lib/phoneRequired';
 import { LandingScreen } from './screens/LandingScreen';
 import { OfflineModeScreen } from './screens/OfflineModeScreen';
 import { WelcomeScreen } from './screens/WelcomeScreen';
@@ -129,7 +131,17 @@ const ScreenLoading = () => (
 );
 
 const AppContent = () => {
-  const { currentScreen, toastMessage, language, isBooting } = useApp();
+  const {
+    currentScreen, toastMessage, language, isBooting,
+    authUser, role, userProfile, partnerProfile, activeOrder
+  } = useApp();
+
+  const askForPhone = needsPhone({
+    signedIn: Boolean(authUser),
+    role,
+    profile: role === 'partner' ? partnerProfile : userProfile,
+    activeOrder
+  });
 
   // Show the whole app in the chosen language (English, Tamil or Kannada)
   useEffect(
@@ -157,7 +169,7 @@ const AppContent = () => {
 
           {/* Dynamic Screen Routing */}
           <Suspense fallback={<ScreenLoading />}>
-            <Screen />
+            {askForPhone ? <PhoneRequired /> : <Screen />}
           </Suspense>
         </>
       )}

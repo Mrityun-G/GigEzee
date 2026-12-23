@@ -16,6 +16,7 @@ from app.models.booking_detail import BookingDetail
 from app.models.partner_document import PartnerDocument
 from app.models.user import User
 from app.models.partner import Partner
+from app.phone_numbers import PHONE_NEEDED, mobile_digits
 from app.schemas.user import UserCreate, UserResponse, UserUpdate
 from app.firebase_rtdb import link_partner_owner
 from app.sign_ins import record_sign_in
@@ -316,11 +317,17 @@ def update_user(
             detail="User not found"
         )
 
+    # A number is compulsory, so it can be changed but not removed
+    phone = mobile_digits(user_data.phone)
+
+    if user_data.phone is not None and phone is None:
+        raise HTTPException(status_code=422, detail=PHONE_NEEDED)
+
     if user_data.name is not None:
         user.name = user_data.name
 
-    if user_data.phone is not None:
-        user.phone = user_data.phone
+    if phone is not None:
+        user.phone = phone
 
     if user_data.avatar is not None:
         user.avatar = user_data.avatar

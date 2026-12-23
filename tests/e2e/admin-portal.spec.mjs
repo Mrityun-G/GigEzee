@@ -76,6 +76,19 @@ test.describe('Scenario E: staff investigate a booking', () => {
     expect((await (await tile).allHeaders()).referer).toBe(OWNER_PORTAL);
   });
 
+  test('staff see who has no phone number and remind them', async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto(`${OWNER_PORTAL}#/notifications`);
+    await expect(page.getByText(/have no valid phone number/)).toBeVisible();
+    await page.getByRole('button', { name: 'Ask them to add it' }).click();
+    await expect(page.getByText(/^Asked \d+ people to add their phone number/)).toBeVisible();
+    await expect(page.getByText('Please add your phone number').first()).toBeVisible();
+
+    await page.getByRole('link', { name: 'See who' }).click();
+    await expect(page.getByRole('checkbox', { name: 'No phone number' })).toBeChecked();
+    expect(errors).toEqual([]);
+  });
+
   test('payments, evidence, complaints and audit pages load with data or an empty state', async ({ page }) => {
     const errors = watchErrors(page);
 

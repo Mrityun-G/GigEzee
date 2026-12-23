@@ -55,6 +55,7 @@ import { uploadRepairPhoto, isHostedPhoto } from '../lib/repairPhoto';
 import { chatVideoProblem, uploadChatVideo } from '../lib/chatVideo';
 
 import { attachDiagnosisToOrder } from '../lib/diagnosis';
+import { isValidPhone } from '../lib/validators';
 
 import {
   EMPTY_BOOK_FOR,
@@ -3640,6 +3641,13 @@ const handleConfirmBooking = async () => {
     showToast(
       `Your account is suspended${userProfile.suspension_reason ? `: ${userProfile.suspension_reason}` : ''}. Contact GigEzee support.`
     );
+    return;
+  }
+
+  // The partner calls this number, so nothing is booked without it
+  if (!isValidPhone(userProfile?.phone)) {
+    showToast('Please add your mobile number in Edit Profile before booking.');
+    navigateTo('editProfile', 'profile');
     return;
   }
 

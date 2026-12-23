@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Send } from 'lucide-react';
+import { Phone, Send } from 'lucide-react';
 import { adminFetch } from '../api';
 import { useDebounced, usePagedFilters, useResource } from '../hooks';
 import { useInspect, useStaff } from '../context';
@@ -111,6 +111,62 @@ const SendForm = ({ onSent }) => {
   );
 };
 
+// Everyone needs a mobile number; accounts made before that rule, or with
+// Google, may not have one
+const PhoneReminder = ({ canSend, onSent }) => {
+  const toast = useToast();
+  const resource = useResource('/admin/notifications/missing-phone');
+  const [sending, setSending] = useState(false);
+
+  const send = async () => {
+    setSending(true);
+
+    try {
+      const result = await adminFetch('/admin/notifications/missing-phone', { method: 'POST' });
+      toast(
+        `Asked ${count(result.sent)} ${result.sent === 1 ? 'person' : 'people'} to add their phone number${result.emailing ? ', in the app and by email' : ''}.`,
+        'good'
+      );
+      onSent();
+    } catch (error) {
+      toast(error.message, 'critical');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <Card title="Missing phone numbers" subtitle="Customers and partners must have a mobile number. The app asks for it when they open it.">
+      <Loaded resource={resource}>
+        {(data) => {
+          const total = data.customers + data.partners;
+          const reachable = total - data.notifications_off;
+
+          if (!total) return <Badge tone="good">Everyone has a phone number</Badge>;
+
+          return (
+            <div className="space-y-3">
+              <p className="text-sm">
+                {`${count(data.customers)} ${data.customers === 1 ? 'customer' : 'customers'} and ${count(data.partners)} ${data.partners === 1 ? 'partner' : 'partners'} have no valid phone number. `}
+                <a className="font-semibold underline" href="#/users?missing_phone=true">See who</a>
+              </p>
+              <p className="text-xs text-slate-500">
+                {data.email_on
+                  ? 'The reminder goes to the bell list in their app and to their email.'
+                  : 'The reminder goes to the bell list in their app. Email is not set up, so it is not emailed.'}
+                {data.notifications_off > 0 && ` ${count(data.notifications_off)} turned notifications off and will be skipped.`}
+              </p>
+              {canSend
+                ? <Button variant="primary" icon={Phone} disabled={!reachable} loading={sending} onClick={send}>Ask them to add it</Button>
+                : <PermissionNote>Your role can&apos;t send notifications</PermissionNote>}
+            </div>
+          );
+        }}
+      </Loaded>
+    </Card>
+  );
+};
+
 export default function Notifications({ section }) {
   const { can } = useStaff();
   const inspect = useInspect();
@@ -131,6 +187,8 @@ export default function Notifications({ section }) {
       <Notice tone="info" className="mb-4" title="In-app, SMS and email">
         In-app notifications show in each user&apos;s bell list. Arrival and completion codes, payments, refunds, payouts and complaint updates also go by SMS and email when a provider is set (Platform Settings). There is no push service (Firebase Cloud Messaging) yet, so nothing appears on a phone while the app is closed.
       </Notice>
+
+      <div className="mb-4"><PhoneReminder canSend={can('notify')} onSent={resource.reload} /></div>
 
       <div className="mb-4"><DeliveriesPanel /></div>
 

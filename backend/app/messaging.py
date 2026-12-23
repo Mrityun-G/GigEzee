@@ -77,6 +77,10 @@ SMS_TEMPLATES = {
         "GigEzee: your suspension is lifted because a strike was overturned. "
         "You can get new jobs again."
     ),
+    "phone_needed": (
+        "GigEzee: your account has no mobile number. Please open the GigEzee "
+        "app and add it, so the other person on a booking can reach you."
+    ),
 }
 
 # Never logged, never stored, never shown to staff
@@ -96,6 +100,7 @@ EMAIL_SUBJECTS = {
     "partner_reactivated": "Your partner account is active again",
     "partner_suspended": "You're suspended from new jobs",
     "partner_suspension_lifted": "Your suspension is lifted",
+    "phone_needed": "Please add your mobile number",
 }
 
 

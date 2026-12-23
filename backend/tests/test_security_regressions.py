@@ -380,6 +380,15 @@ as_user("cust-a")
 r = client.patch(f"/users/{IDS['cust_a']}", json={"name": "Customer A"})
 check("a customer edits their own profile", r.status_code == 200, r.text)
 
+r = client.patch(f"/users/{IDS['cust_a']}", json={"phone": "+91 98765 43210"})
+check("a phone number is saved as its ten digits",
+      r.status_code == 200 and r.json()["phone"] == "9876543210", r.text)
+for bad in ("", "  ", "12345", "1234567890"):
+    r = client.patch(f"/users/{IDS['cust_a']}", json={"phone": bad})
+    check(f"a phone number can't be removed or made unusable ({bad!r})", r.status_code == 422, f"{r.status_code} {r.text}")
+r = client.patch(f"/users/{IDS['cust_a']}", json={"name": "Customer A"})
+check("...and other edits leave it alone", r.json()["phone"] == "9876543210", r.text)
+
 as_user("new-uid", "new@example.com")
 r = client.post("/users/sync", json={"firebase_uid": "new-uid", "name": "New", "email": "new@example.com", "role": "ADMIN"})
 check("sign-up can't choose a role other than member or partner", r.status_code == 422, f"{r.status_code} {r.text}")
@@ -568,6 +577,15 @@ r = client.post("/users/sync", json={"firebase_uid": "partner-off", "name": "Off
 key = f"partnerOwners/{IDS['partner_off']}"
 check("a partner's sign-in records which Firebase account owns their partner id",
       r.status_code == 200 and FAKE_RTDB.get(key) == "partner-off", f"{r.status_code} {FAKE_RTDB}")
+with TestSession() as s:
+    s.query(User).filter(User.firebase_uid == "partner-off").one().phone = None
+    s.commit()
+r = client.patch(f"/partners/{IDS['partner_off']}/online", json={"is_online": True})
+check("a partner without a phone number can't go online", r.status_code == 409, f"{r.status_code} {r.text}")
+r = client.post("/users/sync", json={"firebase_uid": "partner-off", "name": "Offline Partner", "phone": "98765 43219",
+                                     "email": "partner-off@example.com", "role": "PARTNER"})
+r = client.patch(f"/partners/{IDS['partner_off']}/online", json={"is_online": True})
+check("...and can once it is added", r.status_code == 200, f"{r.status_code} {r.text}")
 r = client.delete("/users/me")
 check("deleting the account removes that link", r.status_code == 200 and key not in FAKE_RTDB, f"{r.status_code} {r.text}")
 

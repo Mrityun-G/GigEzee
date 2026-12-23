@@ -157,6 +157,9 @@ with Session() as db:
             phone=f"98{rng.randint(10000000, 99999999)}", days_ago=rng.randint(0, 44), verified=provider == "google.com" or index % 2 == 0,
         ))
 
+    # Made before a phone number was compulsory
+    customers[2].phone = customers[5].phone = None
+
     for index in range(4):
         last10 = f"9{rng.randint(100000000, 999999999)}"
         customers.append(person(
