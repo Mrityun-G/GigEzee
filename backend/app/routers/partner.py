@@ -786,6 +786,7 @@ def get_partner_overview(
         "upcoming_jobs": [
             {
                 "booking_id": booking.id,
+                "order_id": detail.firebase_order_id if detail else None,
                 "title": service.title,
                 "category": service.category,
                 "customer_name": user.name,

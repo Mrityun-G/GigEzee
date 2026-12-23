@@ -74,6 +74,7 @@ export const PartnerDashboard = () => {
     incomingJobDetails,
     jobRadiusKm,
     acceptIncomingJob,
+    openScheduledJob,
     declineIncomingJob,
     reviews,
     showToast,
@@ -316,6 +317,7 @@ export const PartnerDashboard = () => {
 
     return {
       id: job.booking_id,
+      orderId: job.order_id || null,
       title: job.title,
       day: when ? getJobDayLabel(when) : 'Scheduled',
       time: when
@@ -2637,9 +2639,23 @@ export const PartnerDashboard = () => {
                   </div>
                 </div>
 
-                <span className="font-extrabold text-xs text-[#a14000] shrink-0">
-                  ₹{job.price}
-                </span>
+                <div className="flex flex-col items-end gap-1.5 shrink-0">
+                  <span className="font-extrabold text-xs text-[#a14000]">
+                    ₹{job.price}
+                  </span>
+
+                  {job.orderId && job.orderId !== activeOrder.orderId && (
+                    <button
+                      onClick={() => {
+                        openScheduledJob(job.orderId);
+                        switchPartnerTab('jobs');
+                      }}
+                      className="px-3 py-1.5 rounded-full bg-[#ff6a00] hover:bg-[#a14000] text-white text-[11px] font-bold active:scale-95 transition-all"
+                    >
+                      Open job
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>

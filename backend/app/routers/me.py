@@ -11,6 +11,7 @@ from app.config import JOB_FINISH_GRACE_HOURS
 from app.database import get_db
 from app.models.booking import Booking
 from app.models.booking_detail import BookingDetail
+from app.models.job_request import JobRequest
 from app.models.notification import Notification
 from app.models.partner import Partner
 from app.models.user import User
@@ -258,7 +259,24 @@ def get_open_booking(
         )
 
     if not row:
-        return None
+        # Not a booking yet: still waiting for a partner, perhaps for days
+        # while GigEzee staff arrange one
+        waiting = None if partner else (
+            db.query(JobRequest)
+            .filter(
+                JobRequest.user_id == user.id,
+                JobRequest.status.in_(("OPEN", "ARRANGING")),
+                JobRequest.expires_at > datetime.utcnow()
+            )
+            .order_by(JobRequest.created_at.desc())
+            .first()
+        )
+
+        return {
+            "firebase_order_id": waiting.order_id,
+            "status": "PENDING",
+            "payment_status": "PENDING"
+        } if waiting else None
 
     booking, detail = row
 

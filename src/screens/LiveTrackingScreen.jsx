@@ -11,7 +11,7 @@ import { relationLabel } from '../lib/bookFor';
 import { CustomerCodePanel } from '../components/CustomerCodePanel';
 import { safePhotoLink } from '../lib/repairPhoto';
 import { isPartnerAtDoor } from '../lib/orderStatus';
-import { unansweredMessage } from '../lib/jobs';
+import { isArranging, unansweredMessage } from '../lib/jobs';
 
 export const LiveTrackingScreen = () => {
   const {
@@ -59,6 +59,8 @@ export const LiveTrackingScreen = () => {
 
   // Sent to every partner nearby, and nobody has accepted it yet
   const hasPartner = Boolean(activeOrder.partnerId);
+  // Nobody nearby could take it: GigEzee staff are finding someone
+  const arranging = isArranging(activeOrder);
   const helperName = activeOrder.helperName || 'Your partner';
   const isPaid = activeOrder.paymentStatus === 'PAID';
   const isWithdrawn = activeOrder.bookingStatus === 'WITHDRAWN';
@@ -141,6 +143,8 @@ export const LiveTrackingScreen = () => {
         ? hasPartner
           ? `${helperName} couldn't take this request.`
           : 'No partner took this request.'
+        : arranging
+        ? 'No partner nearby is free. GigEzee is finding one for you.'
         : !hasPartner
         ? 'Sent to partners online near you. The first to accept gets the job.'
         : activeOrder.currentStep <= 1
@@ -251,7 +255,9 @@ export const LiveTrackingScreen = () => {
                   : isClosed
                   ? hasPartner
                     ? `${helperName} couldn't take this booking. Please book again.`
-                    : unansweredMessage(activeOrder.bookingStatus)
+                    : unansweredMessage(activeOrder.bookingStatus, activeOrder.arranging)
+                  : arranging
+                  ? "No partner near you is free, so GigEzee is arranging one from farther away. We'll tell you as soon as it's done."
                   : !hasPartner
                   ? "Your request is with partners near you. We'll tell you as soon as one accepts."
                   : partnerAtDoor

@@ -3,7 +3,7 @@ import { loadOrReload } from '../../lib/chunkReload';
 import {
   Activity, BadgeCheck, Bell, BookOpenCheck, CalendarCheck, Camera, ClipboardCheck, Database,
   FileDown, FileSearch, Gift, Gauge, IndianRupee, KeyRound, LayoutDashboard, LifeBuoy, MapPin, MessageSquareWarning,
-  ReceiptText, RotateCcw, ScrollText, Settings, ShieldAlert, ShieldCheck, Siren, Sparkles, Star, UserCheck, Users, Wallet, Wrench
+  ReceiptText, RotateCcw, ScrollText, Settings, ShieldAlert, ShieldCheck, Siren, Sparkles, Star, UserCheck, UserSearch, Users, Wallet, Wrench
 } from 'lucide-react';
 
 // A portal tab opened before a release reloads once to pick it up,
@@ -15,7 +15,7 @@ export const GROUPS = [
   { id: 'more', title: 'More tools' }
 ];
 
-// The portal's sections. The first nineteen follow the brief's sidebar
+// The portal's sections. The numbered ones follow the brief's sidebar
 // order; "More tools" keeps the earlier dashboard's other pages. Each one
 // downloads when it is first opened. `permission` hides a section from a
 // role that can't use it at all; the server checks every request anyway.
@@ -26,6 +26,7 @@ export const SECTIONS = [
   { id: 'verification', group: 'main', number: '04', title: 'Partner Verification', description: 'Documents submitted, under review, verified', icon: UserCheck, component: section(() => import('./PartnerVerification')) },
   { id: 'services', group: 'main', number: '05', title: 'Service Categories', description: 'Categories, pricing and service areas', icon: Wrench, component: section(() => import('./Services')) },
   { id: 'bookings', group: 'main', number: '06', title: 'Bookings', description: 'Every booking and its timeline', icon: CalendarCheck, component: section(() => import('./Bookings')) },
+  { id: 'requests', group: 'main', number: '', title: 'Partner Requests', description: 'Customers waiting for you to find a partner', icon: UserSearch, component: section(() => import('./PartnerRequests')) },
   { id: 'payments', group: 'main', number: '07', title: 'Payments', description: 'Every payment attempt and its outcome', icon: ReceiptText, component: section(() => import('./Payments')) },
   { id: 'payouts', group: 'main', number: '08', title: 'Partner Payouts', description: 'Withdrawals to approve, pay or reject', icon: Wallet, component: section(() => import('./PartnerPayouts')) },
   { id: 'ledger', group: 'main', number: '09', title: 'Financial Ledger', description: 'Double-entry journal of every rupee', icon: BookOpenCheck, component: section(() => import('./Ledger')) },

@@ -3,7 +3,7 @@ import threading
 from datetime import datetime, timedelta
 from typing import Optional
 
-from sqlalchemy import and_
+from sqlalchemy import and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -19,6 +19,7 @@ from app.config import (
 from app import disputes
 from app.database import SessionLocal
 from app.models.booking import Booking
+from app.models.booking_detail import BookingDetail
 from app.models.escalation import Complaint, PartnerEscalation
 from app.models.partner import Partner
 
@@ -175,9 +176,12 @@ def _escalations_start() -> datetime:
 
 def _overdue_jobs(db: Session, status: str, source: str, grace_hours: float):
     # Jobs in this state past the grace period, not yet escalated for it
+    overdue_before = datetime.utcnow() - timedelta(hours=grace_hours)
+
     return (
         db.query(Booking, Partner)
         .join(Partner, Partner.id == Booking.partner_id)
+        .outerjoin(BookingDetail, BookingDetail.booking_id == Booking.id)
         .outerjoin(
             PartnerEscalation,
             and_(
@@ -188,8 +192,12 @@ def _overdue_jobs(db: Session, status: str, source: str, grace_hours: float):
         .filter(
             Booking.status == status,
             Booking.booking_time >= _escalations_start(),
-            Booking.booking_time
-            < datetime.utcnow() - timedelta(hours=grace_hours),
+            Booking.booking_time < overdue_before,
+            # A job staff arranged late is timed from when the partner got it
+            or_(
+                BookingDetail.accepted_at.is_(None),
+                BookingDetail.accepted_at < overdue_before
+            ),
             PartnerEscalation.id.is_(None)
         )
         .all()

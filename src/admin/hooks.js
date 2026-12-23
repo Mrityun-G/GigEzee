@@ -16,11 +16,11 @@ export const announceChange = () => changes.dispatchEvent(new Event('change'));
  * While it reloads (new filters, a poll, reload(), a staff action anywhere
  * on the page) the previous data stays on screen - the page dims rather than
  * flashing empty - and `refreshing` says so. Pass `poll` (ms) to refresh on
- * a timer while the tab is visible. Loads the server records in the audit
+ * a timer while the tab is visible, or always with `background`. Loads the server records in the audit
  * trail (a chat, evidence, bank numbers) pass `followChanges: false`, so
  * an action elsewhere doesn't log another view.
  */
-export function useResource(path, params, { enabled = true, poll = 0, followChanges = true } = {}) {
+export function useResource(path, params, { enabled = true, poll = 0, background = false, followChanges = true } = {}) {
   const [state, setState] = useState({ data: null, error: null, loading: Boolean(path && enabled) });
   const [tick, setTick] = useState(0);
   const key = `${path}?${JSON.stringify(params || {})}`;
@@ -51,11 +51,11 @@ export function useResource(path, params, { enabled = true, poll = 0, followChan
     if (!poll || !enabled) return undefined;
 
     const id = setInterval(() => {
-      if (document.visibilityState === 'visible') setTick((value) => value + 1);
+      if (background || document.visibilityState === 'visible') setTick((value) => value + 1);
     }, poll);
 
     return () => clearInterval(id);
-  }, [poll, enabled]);
+  }, [poll, enabled, background]);
 
   // An action usually asks twice at once (the panel's own reload, then
   // announceChange): one fetch answers both, rather than a second one

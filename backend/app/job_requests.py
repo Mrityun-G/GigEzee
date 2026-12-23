@@ -15,6 +15,11 @@ The live database is written by the server alone:
 
 Until a partner accepts, their offer leaves out the customer's phone number
 and exact address (the privacy policy promises that).
+
+When nobody nearby can take a job, or nobody accepts it in time, it goes to
+GigEzee staff instead of ending (status ARRANGING). They see partners farther
+away who are free, and link one to the customer
+(app/routers/admin_job_requests.py).
 """
 
 import logging
@@ -25,9 +30,10 @@ import time
 from datetime import datetime, timedelta
 from typing import Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app import lifecycle, messaging
+from app import authz, lifecycle, messaging
 from app.app_config import setting
 from app.escalations import can_take_bookings
 from app.firebase_rtdb import rtdb
@@ -38,7 +44,7 @@ from app.models.partner import Partner
 from app.models.partner_service import PartnerService
 from app.models.service import Service
 from app.models.user import User
-from app.presence import presence_cutoff
+from app.presence import is_present, presence_cutoff
 from app.tax import gst_in_force, gst_lines
 from app.working_hours import works_at
 
@@ -50,6 +56,10 @@ REQUEST_EXPIRY_SECONDS = 105
 # A tap at the last second still counts by the time it reaches the server
 ACCEPT_GRACE_SECONDS = 5
 
+# How long staff can still arrange a partner after the time the customer
+# asked for; then the request closes and the customer is told
+ARRANGE_HOURS = 2
+
 DEFAULT_JOB_MINUTES = 60
 
 KM_PER_DEGREE_LAT = 111.0
@@ -57,11 +67,15 @@ KM_PER_DEGREE_LAT = 111.0
 HIDDEN_ADDRESS = "Address shown once you accept"
 
 OPEN = "OPEN"
+ARRANGING = "ARRANGING"
 ACCEPTED = "ACCEPTED"
 DECLINED = "DECLINED"
 EXPIRED = "EXPIRED"
 WITHDRAWN = "WITHDRAWN"
 FAILED = "FAILED"
+
+# The customer is still waiting for a partner
+WAITING = (OPEN, ARRANGING)
 
 SENT = "SENT"
 TAKEN = "TAKEN"
@@ -130,6 +144,34 @@ def is_busy(db: Session, partner_id, start: datetime, minutes: int) -> bool:
     )
 
 
+def offering(db: Session, service: Service, police_verified: bool = False, exclude_user_id=None):
+    """Partners who offer this service and may do this job, wherever they are."""
+    query = (
+        db.query(Partner)
+        .join(PartnerService, PartnerService.partner_id == Partner.id)
+        .filter(
+            PartnerService.service_id == service.id,
+            PartnerService.is_active == True,  # noqa: E712
+        )
+    )
+
+    if police_verified or service.requires_police_verification:
+        query = query.filter(Partner.police_verification_status == "VERIFIED")
+
+    if exclude_user_id is not None:
+        query = query.filter(Partner.user_id != exclude_user_id)
+
+    return query
+
+
+def is_free(db: Session, partner: Partner, start: datetime, minutes: int) -> bool:
+    return (
+        can_take_bookings(partner)
+        and works_at(partner, start, minutes)
+        and not is_busy(db, partner.id, start, minutes)
+    )
+
+
 def nearby_partners(
     db: Session, service: Service, lat: float, lng: float,
     start: datetime, minutes: int, police_verified: bool = False, exclude_user_id=None,
@@ -144,24 +186,12 @@ def nearby_partners(
     d_lat = radius / KM_PER_DEGREE_LAT
     d_lng = radius / max(KM_PER_DEGREE_LAT * math.cos(math.radians(lat)), 1e-6)
 
-    query = (
-        db.query(Partner)
-        .join(PartnerService, PartnerService.partner_id == Partner.id)
-        .filter(
-            PartnerService.service_id == service.id,
-            PartnerService.is_active == True,  # noqa: E712
-            Partner.is_online == True,  # noqa: E712
-            Partner.last_seen_at > presence_cutoff(),
-            Partner.latitude.between(lat - d_lat, lat + d_lat),
-            Partner.longitude.between(lng - d_lng, lng + d_lng),
-        )
+    query = offering(db, service, police_verified, exclude_user_id).filter(
+        Partner.is_online == True,  # noqa: E712
+        Partner.last_seen_at > presence_cutoff(),
+        Partner.latitude.between(lat - d_lat, lat + d_lat),
+        Partner.longitude.between(lng - d_lng, lng + d_lng),
     )
-
-    if police_verified or service.requires_police_verification:
-        query = query.filter(Partner.police_verification_status == "VERIFIED")
-
-    if exclude_user_id is not None:
-        query = query.filter(Partner.user_id != exclude_user_id)
 
     found = {}
 
@@ -170,13 +200,50 @@ def nearby_partners(
 
         if (
             km <= min(radius, partner.service_radius_km or radius)
-            and can_take_bookings(partner)
-            and works_at(partner, start, minutes)
-            and not is_busy(db, partner.id, start, minutes)
+            and is_free(db, partner, start, minutes)
         ):
             found[partner.id] = (partner, km)
 
     return sorted(found.values(), key=lambda row: (row[1], str(row[0].id)))
+
+
+def visit_start(request: JobRequest) -> datetime:
+    """When the partner would go: the time asked for, or now if that has passed."""
+    return max(request.scheduled_at, datetime.utcnow())
+
+
+def partners_to_arrange(db: Session, request: JobRequest, partner_id=None) -> list:
+    """
+    (partner, km) staff can link to this request: anyone free then who offers
+    the job, at any distance. Online ones first, then the nearest; km is None
+    for a partner whose location isn't known.
+    """
+    from app.routers.service import haversine_km
+
+    person = (request.live_order or {}).get("bookedFor")
+    start = visit_start(request)
+
+    query = offering(
+        db, db.get(Service, request.service_id),
+        police_verified=bool(person and person["relation"] == "CHILD"),
+        exclude_user_id=request.user_id,
+    )
+
+    if partner_id is not None:
+        query = query.filter(Partner.id == partner_id)
+
+    found = {}
+
+    for partner in query.all():
+        if is_free(db, partner, start, request.job_minutes):
+            placed = None not in (partner.latitude, partner.longitude)
+            found[partner.id] = (partner, haversine_km(
+                request.latitude, request.longitude, partner.latitude, partner.longitude
+            ) if placed else None)
+
+    return sorted(found.values(), key=lambda row: (
+        not is_present(row[0]), row[1] is None, row[1] or 0, str(row[0].id)
+    ))
 
 
 # ---------------------------------------------------------
@@ -265,7 +332,7 @@ def build_order(order_id, customer, service, bill, *, area, lat, lng, scheduled_
     }
 
 
-def build_offer(order: dict, service: Service, partner_id, km: float) -> dict:
+def build_offer(order: dict, service: Service, partner_id, km: Optional[float]) -> dict:
     """One partner's view of the job before anyone has accepted it."""
     person = order.get("bookedFor")
 
@@ -291,8 +358,8 @@ def build_offer(order: dict, service: Service, partner_id, km: float) -> dict:
         "category": order["category"],
         "payout": order["totalAmount"],
         "servicePrice": order["servicePrice"],
-        "distance": f"{km:.1f} km",
-        "etaMins": max(1, round(km / 22 * 60)),
+        "distance": f"{km:.1f} km" if km is not None else "",
+        "etaMins": max(1, round((km or 0) / 22 * 60)),
         "area": rough_area(order["area"], typed=bool(person)),
         "scheduledAt": order["scheduledAt"],
         "scheduledLabel": order["scheduledLabel"],
@@ -301,9 +368,14 @@ def build_offer(order: dict, service: Service, partner_id, km: float) -> dict:
     }
 
 
+def arrange_until(scheduled_at: datetime) -> datetime:
+    return max(scheduled_at, datetime.utcnow()) + timedelta(hours=ARRANGE_HOURS)
+
+
 def send(db: Session, customer: User, service: Service, partners: list, bill: dict, *,
          area, lat, lng, scheduled_at, scheduled_label, duration_minutes, booked_for) -> dict:
-    """Offer the job to `partners` and return the live order. Commits."""
+    """Offer the job to `partners`, or hand it to staff when there are none.
+    Returns the live order. Commits."""
     order_id = new_order_id()
     now = datetime.utcnow()
 
@@ -313,12 +385,18 @@ def send(db: Session, customer: User, service: Service, partners: list, bill: di
         duration_minutes=duration_minutes, booked_for=booked_for, created_ms=_to_ms(now),
     )
 
+    if not partners:
+        order["arranging"] = True
+
     request = JobRequest(
-        order_id=order_id, user_id=customer.id, service_id=service.id, status=OPEN,
+        order_id=order_id, user_id=customer.id, service_id=service.id,
+        status=OPEN if partners else ARRANGING,
         latitude=lat, longitude=lng, scheduled_at=scheduled_at,
         job_minutes=duration_minutes or service.duration_minutes or DEFAULT_JOB_MINUTES,
         live_order=order, created_at=now,
-        expires_at=now + timedelta(seconds=REQUEST_EXPIRY_SECONDS),
+        expires_at=(
+            now + timedelta(seconds=REQUEST_EXPIRY_SECONDS) if partners else arrange_until(scheduled_at)
+        ),
     )
     db.add(request)
     db.flush()
@@ -391,7 +469,7 @@ def is_overdue(request: JobRequest, grace: int = 0) -> bool:
 
 def close(db: Session, request: JobRequest, status: str) -> None:
     """End an open request with nobody taking it. Needs the lock; commits."""
-    stamp = {EXPIRED: "expiredAt", WITHDRAWN: "withdrawnAt", DECLINED: "declinedAt"}[status]
+    stamp = {EXPIRED: "expiredAt", WITHDRAWN: "withdrawnAt"}[status]
     now_ms = _now_ms()
     changes = {
         f"orders/{request.order_id}/status": status,
@@ -419,28 +497,85 @@ def close(db: Session, request: JobRequest, status: str) -> None:
     db.commit()
 
 
-def accept(db: Session, request: JobRequest, partner: Partner) -> None:
+def hand_to_staff(db: Session, request: JobRequest) -> None:
+    """Nobody nearby took it: GigEzee staff look farther away, and the
+    customer keeps waiting. Needs the lock; commits."""
+    changes = {f"orders/{request.order_id}/arranging": True}
+
+    for offer in offers_of(db, request.order_id):
+        if offer.status == SENT:
+            offer.status = CLOSED
+            path = f"bookingRequests/{offer.partner_id}/{request.order_id}"
+            changes[f"{path}/status"] = EXPIRED
+            changes[f"{path}/bookingStatus"] = EXPIRED
+
+    request.status = ARRANGING
+    request.expires_at = arrange_until(request.scheduled_at)
+    db.flush()
+
+    try:
+        publish(changes)
+    except Exception as error:
+        db.rollback()
+        logger.exception("Job request %s couldn't be handed to staff", request.order_id)
+        raise CannotSend() from error
+
+    db.commit()
+
+
+def give_up(db: Session, request: JobRequest) -> None:
+    """Staff found nobody either. Needs the lock; commits."""
+    customer_id, service_id = request.user_id, request.service_id
+    order_id, visit = request.order_id, visit_text(request.scheduled_at)
+
+    close(db, request, EXPIRED)
+
+    try:
+        title = db.get(Service, service_id).title
+        messaging.notify(
+            db, db.get(User, customer_id), "member", "No partner available",
+            f"We couldn't find a partner for {title} on {visit}. Please try another time.",
+            screen="home", tab="home",
+            sms=("request_unfilled", {"service": title, "when": visit}),
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Couldn't tell the customer that job request %s closed", order_id)
+
+
+def visit_text(value: datetime) -> str:
+    """A stored time as people in India read it: "24 Dec, 4:00 PM"."""
+    local = value + timedelta(hours=5, minutes=30)
+    return f"{local.day} {local:%b}, {local.hour % 12 or 12}:{local:%M %p}"
+
+
+def accept(db: Session, request: JobRequest, partner: Partner, by_staff: bool = False,
+           km: Optional[float] = None) -> bool:
     """
     Give the job to this partner, if it is still open. Needs the lock;
     commits. The booking, the customer's live order and everyone else's
-    offer change together, or not at all.
+    offer change together, or not at all. `by_staff` links a partner to a
+    request staff are arranging. False when it was this partner's already.
     """
     from app.routers.booking_sync import BookingSync, apply_sync
 
     if request.status == ACCEPTED and request.accepted_partner_id == partner.id:
-        return  # their first tap got through; the answer was lost
+        return False  # their first tap got through; the answer was lost
 
-    if request.status != OPEN:
+    if request.status != (ARRANGING if by_staff else OPEN):
         raise RequestClosed(TAKEN if request.status == ACCEPTED else request.status)
 
-    if is_overdue(request, ACCEPT_GRACE_SECONDS):
-        close(db, request, EXPIRED)
-        raise RequestClosed(EXPIRED)
+    if not by_staff and is_overdue(request, ACCEPT_GRACE_SECONDS):
+        hand_to_staff(db, request)
+        raise RequestClosed(ARRANGING)
 
     # Two different jobs at the same hour can't both go to this partner
     db.query(Partner.id).filter(Partner.id == partner.id).with_for_update().first()
 
-    if is_busy(db, partner.id, request.scheduled_at, request.job_minutes):
+    start = visit_start(request) if by_staff else request.scheduled_at
+
+    if is_busy(db, partner.id, start, request.job_minutes):
         raise PartnerBusy()
 
     order = request.live_order
@@ -487,9 +622,33 @@ def accept(db: Session, request: JobRequest, partner: Partner) -> None:
         "currentStep": 3,
         "acceptedAt": now_ms,
     }
-    changes = {f"orders/{request.order_id}/{key}": value for key, value in taken.items()}
 
-    for offer in offers_of(db, request.order_id):
+    if by_staff:
+        taken.update(arranging=False, arrangedByStaff=True)
+
+    changes = {f"orders/{request.order_id}/{key}": value for key, value in taken.items()}
+    offers = offers_of(db, request.order_id)
+
+    if by_staff:
+        # They may never have been sent it, so the whole offer is written
+        own = next((offer for offer in offers if offer.partner_id == partner.id), None)
+
+        if own is None:
+            own = JobOffer(order_id=request.order_id, partner_id=partner.id, distance_km=round(km or 0, 2))
+            db.add(own)
+
+        own.status = ACCEPTED
+        own.answered_at = datetime.utcnow()
+        offers = [offer for offer in offers if offer is not own]
+        changes[f"bookingRequests/{partner.id}/{request.order_id}"] = {
+            **build_offer(order, db.get(Service, request.service_id), partner.id, km),
+            "status": ACCEPTED,
+            "bookingStatus": ACCEPTED,
+            "acceptedAt": now_ms,
+            "arrangedByStaff": True,
+        }
+
+    for offer in offers:
         path = f"bookingRequests/{offer.partner_id}/{request.order_id}"
 
         if offer.partner_id == partner.id:
@@ -516,11 +675,81 @@ def accept(db: Session, request: JobRequest, partner: Partner) -> None:
 
     db.commit()
     logger.info("Job request %s went to partner %s (booking %s)", request.order_id, partner.id, booking.id)
+    return True
+
+
+def tell_both(db: Session, request: JobRequest, partner: Partner) -> None:
+    """Staff linked them, so neither may have the app open: a notification
+    and an SMS to each. Commits."""
+    customer, owner = db.get(User, request.user_id), db.get(User, partner.user_id)
+    title = db.get(Service, request.service_id).title
+    visit = visit_text(request.scheduled_at)
+    name = owner.name or "Your partner"
+
+    try:
+        messaging.notify(
+            db, customer, "member", "We found you a partner",
+            f"{name} will do your {title} job on {visit}. Their phone number is on the Requests screen.",
+            screen="tracking", tab="requests",
+            sms=("partner_arranged", {"partner": name, "service": title, "when": visit, "phone": owner.phone or ""}),
+        )
+        messaging.notify(
+            db, owner, "partner", "GigEzee arranged a job for you",
+            f"{title} on {visit}. Open it from the Jobs tab to see the customer's address and phone number.",
+            screen="partner", tab="jobs",
+            sms=("job_arranged", {"service": title, "when": visit}),
+        )
+        db.commit()
+    except Exception:
+        # The link itself is already saved
+        db.rollback()
+        logger.exception("Couldn't tell people about job request %s", request.order_id)
+
+
+def alert_staff(bind, order_id: str) -> None:
+    """Email and SMS the Super Admins that a request needs a partner. The
+    admin portal shows it anyway; this reaches them when it isn't open. Run
+    after the response, on its own connection."""
+    if not (messaging.email_on() or messaging.sms_on()):
+        return
+
+    with Session(bind=bind) as db:
+        request = db.get(JobRequest, order_id)
+
+        if request is None or request.status != ARRANGING:
+            return
+
+        order = request.live_order
+        params = {
+            "service": order["serviceTitle"],
+            "area": rough_area(order["area"], typed=bool(order.get("bookedFor"))),
+            "when": visit_text(request.scheduled_at),
+        }
+
+        if params["area"] == HIDDEN_ADDRESS:
+            params["area"] = "the customer"
+
+        try:
+            if messaging.email_on():
+                for email in sorted(authz.ADMIN_EMAILS):
+                    messaging.send_email(db, "partner_needed", email, params)
+
+            if messaging.sms_on():
+                for user in db.query(User).filter(
+                    func.lower(User.email).in_(authz.ADMIN_EMAILS), User.email_verified.is_(True),
+                    User.phone.isnot(None),
+                ):
+                    messaging.send_sms(db, "partner_needed", user.phone, params, user_id=user.id)
+
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("Couldn't alert staff about job request %s", order_id)
 
 
 def decline(db: Session, request: JobRequest, offer: JobOffer) -> None:
     """This partner doesn't want it. Needs the lock; commits. When nobody is
-    left to answer, the customer is told at once instead of waiting."""
+    left to answer, staff take over at once instead of waiting."""
     if request.status != OPEN or offer.status != SENT:
         return
 
@@ -539,14 +768,15 @@ def decline(db: Session, request: JobRequest, offer: JobOffer) -> None:
     if any(other.status == SENT for other in offers_of(db, request.order_id)):
         db.commit()
     else:
-        close(db, request, DECLINED)
+        hand_to_staff(db, request)
 
 
 def close_overdue(db: Session) -> int:
-    """Expire requests nobody answered whose customer closed the app (their
-    phone normally asks for it). Run by the background sweeper."""
+    """Hand requests nobody answered to staff when the customer closed the app
+    (their phone normally asks for it), and end those staff couldn't arrange
+    in time. Run by the background sweeper."""
     overdue = db.query(JobRequest.order_id).filter(
-        JobRequest.status == OPEN,
+        JobRequest.status.in_(WAITING),
         JobRequest.expires_at < datetime.utcnow() - timedelta(minutes=1),
     ).all()
     count = 0
@@ -555,8 +785,13 @@ def close_overdue(db: Session) -> int:
         try:
             request = locked(db, order_id)
 
-            if request is not None and request.status == OPEN:
-                close(db, request, EXPIRED)
+            # Looked at again now that it's locked: somebody may have been faster
+            if request is not None and request.status in WAITING and is_overdue(request):
+                if request.status == OPEN:
+                    hand_to_staff(db, request)
+                    alert_staff(db.get_bind(), order_id)
+                else:
+                    give_up(db, request)
                 count += 1
             else:
                 db.rollback()

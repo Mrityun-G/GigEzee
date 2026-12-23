@@ -166,3 +166,25 @@ test.describe('Scenario I: staff add a partner and approve their documents', () 
     expect(errors).toEqual([]);
   });
 });
+
+test.describe('A customer no partner nearby could take', () => {
+  test('staff see the request, pick a partner farther away and link them', async ({ page }) => {
+    const errors = watchErrors(page);
+
+    await page.goto(OWNER_PORTAL);
+    await expect(page.getByText('Mani Kumar needs a partner for')).toBeVisible();
+    await expect(page.getByLabel('1 waiting')).toBeVisible();
+
+    await page.getByRole('link', { name: /Partner Requests/ }).click();
+    await page.getByRole('button', { name: 'Find a partner' }).click();
+
+    const hari = page.getByRole('row', { name: /Hari Prasad/ });
+    await expect(hari).toContainText('7 km');
+    await hari.getByRole('button', { name: 'Link', exact: true }).click();
+    await page.getByRole('button', { name: 'Link them' }).click();
+
+    await expect(page.getByText('The booking is now in Bookings.')).toBeVisible();
+    await expect(page.getByText('Nobody is waiting for a partner.')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+});

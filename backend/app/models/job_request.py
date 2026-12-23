@@ -24,9 +24,10 @@ class JobRequest(Base):
         UUID(as_uuid=True), ForeignKey("services.id"), nullable=False
     )
 
-    # OPEN, then ACCEPTED, DECLINED (every partner said no), EXPIRED (nobody
-    # answered in time), WITHDRAWN (the customer cancelled) or FAILED (it
-    # couldn't be sent)
+    # OPEN while partners nearby can answer, then ARRANGING if none took it
+    # (GigEzee staff look for one farther away). Ends as ACCEPTED, EXPIRED
+    # (nobody found), WITHDRAWN (the customer cancelled) or FAILED (it
+    # couldn't be sent). Older rows may say DECLINED (every partner said no).
     status = Column(String, nullable=False, default="OPEN", index=True)
 
     accepted_partner_id = Column(

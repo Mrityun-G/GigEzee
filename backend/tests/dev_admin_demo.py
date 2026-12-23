@@ -483,10 +483,35 @@ with Session() as db:
 
     db.commit()
 
+# ---------- a customer no partner nearby could take ----------
+from app import job_requests as job_requests_mod
+
+job_requests_mod.publish = lambda changes: None
+
+with Session() as db:
+    # Mani, and the carpenter Hari 7 km away
+    carpentry = db.query(Service).filter(Service.title.ilike("%carpent%")).first()
+    mani = person(db, "demo-mani", "Mani Kumar", "mani@example.com", phone="9840012345")
+    hari = person(db, "demo-hari", "Hari Prasad", "hari@example.com", role="PARTNER", phone="9840054321")
+    hari_partner = Partner(id=uuid.uuid4(), user_id=hari.id, is_online=True, service_radius_km=5,
+                           last_seen_at=datetime.utcnow() + timedelta(days=1),
+                           latitude=13.0012 + 7 / 111.0, longitude=80.2565)
+    db.add(hari_partner)
+    db.flush()
+    db.add(PartnerService(id=uuid.uuid4(), partner_id=hari_partner.id, service_id=carpentry.id, is_active=True))
+    db.commit()
+
+    job_requests_mod.send(
+        db, mani, carpentry, [], job_requests_mod.bill_for(carpentry, None), area="Adyar, Chennai",
+        lat=13.0012, lng=80.2565, scheduled_at=now + timedelta(hours=2), scheduled_label="Today",
+        duration_minutes=None, booked_for=None,
+    )
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.routers import (
-    admin_core, admin_dashboard, admin_disputes, admin_evidence, admin_finance, admin_insight, admin_jobs,
+    admin_core, admin_dashboard, admin_disputes, admin_evidence, admin_finance, admin_insight,
+    admin_job_requests, admin_jobs,
     admin_money, admin_ops, admin_people, app_config as config_r, diagnosis as diagnosis_r,
     emergency as emergency_r, escalations as esc_r, jobs as jobs_r, partner as partner_r,
     payouts as payouts_r, photo as photo_r, service as service_r,
@@ -497,7 +522,7 @@ api.add_middleware(CORSMiddleware, allow_origin_regex=r"^https?://(localhost|127
                    allow_methods=["*"], allow_headers=["*"], expose_headers=["Content-Disposition", "X-Report-Rows"])
 
 for router in (admin_core, admin_people, admin_ops, admin_money, admin_insight, admin_jobs, admin_evidence,
-               admin_finance, admin_disputes, admin_dashboard, jobs_r, esc_r, payouts_r,
+               admin_finance, admin_disputes, admin_dashboard, admin_job_requests, jobs_r, esc_r, payouts_r,
                config_r, service_r, emergency_r, partner_r, photo_r, diagnosis_r):
     api.include_router(router.router)
 

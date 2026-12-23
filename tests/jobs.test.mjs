@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 // every partner nearby.
 // Run with: npm test
 import {
-  durationLabel, isBroadcast, searchJobs, toJob, unansweredMessage, wasTakenByAnother
+  durationLabel, isArranging, isBroadcast, newlyArranged, searchJobs, toJob, unansweredMessage, wasTakenByAnother
 } from '../src/lib/jobs.js';
 import { detectService } from '../src/lib/voiceIntent.js';
 import { baseMinutesOf, priceForHours } from '../src/lib/bookFor.js';
@@ -60,3 +60,21 @@ t('a partner hears when somebody else took the job on screen', () => {
 });
 t('all partners declining reads differently from no answer', () =>
   assert.notEqual(unansweredMessage('DECLINED'), unansweredMessage('EXPIRED')));
+t('a request with GigEzee staff is told apart from one still out with partners', () => {
+  assert.equal(isArranging({ arranging: true, bookingStatus: 'PENDING' }), true);
+  assert.equal(isArranging({ bookingStatus: 'PENDING' }), false);
+  assert.equal(isArranging({ arranging: false, bookingStatus: 'ACCEPTED' }), false);
+  assert.notEqual(unansweredMessage('EXPIRED', true), unansweredMessage('EXPIRED'));
+});
+t('a partner is shown a job staff arranged, once', () => {
+  const requests = {
+    o1: { status: 'ACCEPTED', arrangedByStaff: true, serviceTitle: 'Carpentry' },
+    o2: { status: 'ACCEPTED' },
+    o3: { status: 'CANCELLED', arrangedByStaff: true }
+  };
+  assert.deepEqual(newlyArranged(requests, new Set()).map((job) => job.requestId), ['o1']);
+  assert.deepEqual(newlyArranged(requests, new Set(['o1'])), []);
+  // The first look after opening the app is only the starting point
+  assert.deepEqual(newlyArranged(requests, null), []);
+  assert.deepEqual(newlyArranged(null, new Set()), []);
+});
