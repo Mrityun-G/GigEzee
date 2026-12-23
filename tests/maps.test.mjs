@@ -53,8 +53,10 @@ await t('without a key, routes come from OSRM', async () => {
 });
 
 await t('without a key, address search uses OpenStreetMap', async () => {
-  answerWith([{ place_id: 7, lat: '12.98', lon: '80.22', address: { suburb: 'Velachery', city: 'Chennai' } }]);
-  assert.deepEqual(await geocodeAddress('Velachery', { lat: 13, lng: 80 }), { lat: 12.98, lng: 80.22 });
+  answerWith([{ place_id: 7, display_name: 'Velachery, Chennai, India', lat: '12.98', lon: '80.22', address: { suburb: 'Velachery', city: 'Chennai' } }]);
+  assert.deepEqual(await geocodeAddress('Velachery', { lat: 13, lng: 80 }), {
+    lat: 12.98, lng: 80.22, address: 'Velachery, Chennai, India'
+  });
 
   const [place] = await searchPlaces('Velachery');
   assert.equal(place.label, 'Velachery, Chennai');

@@ -745,6 +745,22 @@ const [notificationsEnabled, setNotificationsEnabled] =
   // Who the booking is for (the member, or a guest, friend, relative or
   // their child) and, for care services, how many hours
   const [bookFor, setBookFor] = useState(EMPTY_BOOK_FOR);
+
+  // The place found for an address typed for someone else, while the member
+  // is asked if it's right: { typed, place, answer(isRight) }
+  const [addressCheck, setAddressCheck] = useState(null);
+
+  const askIfRightPlace = (typed, place) =>
+    new Promise((resolve) => {
+      setAddressCheck({
+        typed,
+        place,
+        answer: (isRight) => {
+          setAddressCheck(null);
+          resolve(isRight);
+        }
+      });
+    });
   const [careHours, setCareHours] = useState(null);
 
   // What GigEzee AI worked out from the member's photo, carried
@@ -3749,6 +3765,9 @@ const handleConfirmBooking = async () => {
     return;
   }
 
+  // Nothing is sent to partners until the member says it's the right place
+  if (bookedFor && !(await askIfRightPlace(visitArea, visitCoords))) return;
+
   // The server finds the partners, sends the job to all of them and writes
   // the live order. The first partner to accept is linked to it.
   let order;
@@ -4880,6 +4899,7 @@ return (
 
       bookFor,
       setBookFor,
+      addressCheck,
       careHours,
       setCareHours,
 
