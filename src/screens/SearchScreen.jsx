@@ -1,50 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useApp } from '../context/AppContext';
+import React, { useEffect, useRef, useState } from 'react';
 import { Header } from '../components/Header';
 import { NavigationBar } from '../components/NavigationBar';
-import { HelperCard } from '../components/HelperCard';
+import { JobList, NoMatchingJobs } from '../components/JobCard';
 import { VoiceAssistant } from '../components/VoiceAssistant';
-import { detectService, reliabilityPenalty } from '../lib/voiceIntent';
-import { helpersFromServices, withDistance } from '../lib/helpers';
-import { authorizedFetch } from '../lib/authorizedFetch';
-import { ServiceCard, ServiceCardSkeleton } from '../components/ServiceCard';
+import { detectService } from '../lib/voiceIntent';
+import { searchJobs } from '../lib/jobs';
+import { useJobs } from '../lib/useJobs';
 
-// "3 helpers nearby", from the partners the backend sent for a service
-const helperCountLabel = (service) => {
-  const count = new Set(
-    (service.partners || []).map((partner) => partner.partner_id)
-  ).size;
-
-  if (count === 0) return 'No helpers nearby yet';
-
-  return count === 1 ? '1 helper nearby' : `${count} helpers nearby`;
-};
-
-// Services as the same three-across photo cards as Home, with how many
-// helpers can reach the member under each name
-const ServiceGrid = ({ services, onSelect }) => (
-  <div className="grid grid-cols-3 gap-2.5 pt-1">
-    {services.map((service) => (
-      <ServiceCard
-        key={service.id}
-        service={service}
-        caption={helperCountLabel(service)}
-        onClick={() => onSelect(service)}
-      />
-    ))}
-  </div>
-);
-
-// The Search tab. Home shows who's near you; this is for when you know
-// what you need: type a trade, a problem or a helper's name.
+// The Search tab, for when you know what you need: type a job, a trade
+// or a problem.
 export const SearchScreen = () => {
-  const { userCoords, location } = useApp();
-
   const [query, setQuery] = useState('');
-  const [services, setServices] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
+  const { jobs, loading, failed, reload } = useJobs();
   const inputRef = useRef(null);
 
   // The tab is for typing, so the box is ready as soon as it opens
@@ -52,86 +19,9 @@ export const SearchScreen = () => {
     inputRef.current?.focus();
   }, []);
 
-  // Same request as Home: every service with the partners who can reach
-  // the member. Asked again only when they've moved ~100 m, not on
-  // every GPS jitter.
-  const coordsKey = userCoords
-    ? `${userCoords.lat.toFixed(3)},${userCoords.lng.toFixed(3)}`
-    : '';
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const near = userCoords
-      ? `?lat=${userCoords.lat}&lng=${userCoords.lng}`
-      : '';
-
-    setLoadFailed(false);
-
-    authorizedFetch(`/services/with-partners${near}`)
-      .then((list) => {
-        if (!cancelled) setServices(list);
-      })
-      .catch((error) => {
-        console.error('Failed to load services:', error);
-        if (!cancelled) setLoadFailed(true);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [coordsKey, reloadKey]);
-
-  const helpers = useMemo(
-    () => withDistance(helpersFromServices(services), userCoords),
-    [services, userCoords]
-  );
-
-  const text = query.trim().toLowerCase();
-
-  // "Electrician" or "AC repair" isn't in any service's name, so the
-  // word lists the voice assistant uses map it to the service it means
-  const meantService = text ? detectService(text) : null;
-
-  const matchingServices = text
-    ? services.filter(
-        (service) =>
-          service.title === meantService ||
-          [service.title, service.category, service.description].some(
-            (field) => field?.toLowerCase().includes(text)
-          )
-      )
-    : [];
-
-  const matchingServiceIds = new Set(
-    matchingServices.map((service) => service.id)
-  );
-
-  // Helpers for those services, or whose own name matches; best rated
-  // first, the same order as Home
-  const matchingHelpers = text
-    ? helpers
-        .filter(
-          (helper) =>
-            matchingServiceIds.has(helper.serviceId) ||
-            helper.name?.toLowerCase().includes(text)
-        )
-        .sort(
-          (a, b) =>
-            (b.rating - reliabilityPenalty(b)) -
-              (a.rating - reliabilityPenalty(a)) ||
-            b.reviewsCount - a.reviewsCount
-        )
-    : [];
-
-  const areaName = location.split(',')[0] || 'your area';
-
-  const selectService = (service) => {
-    setQuery(service.title);
-  };
+  // "Electrician" or "AC repair" isn't in any job's name, so the word
+  // lists the voice assistant uses map it to the job it means
+  const matchingJobs = searchJobs(jobs, query, detectService(query));
 
   // "My tap is leaking" -> Plumbing & Repair; anything else is searched
   // as it was said
@@ -167,7 +57,7 @@ export const SearchScreen = () => {
                 placeholder='Search "AC repair", "Electrician", "Elder care"...'
                 type="text"
                 enterKeyHint="search"
-                aria-label="Search services and helpers"
+                aria-label="Search jobs"
               />
               {query && (
                 <button
@@ -187,100 +77,17 @@ export const SearchScreen = () => {
           </form>
         </div>
 
-        {loading ? (
-          <div className="px-4 pt-2 grid grid-cols-3 gap-2.5">
-            {Array.from({ length: 9 }, (_, index) => (
-              <ServiceCardSkeleton key={index} />
-            ))}
-          </div>
-        ) : loadFailed && services.length === 0 ? (
-          <div className="mx-4 mt-2 bg-white rounded-2xl p-6 text-center border border-slate-100">
-            <span className="material-symbols-outlined text-slate-400 text-3xl">cloud_off</span>
-            <p className="text-sm font-semibold text-[#0b1c30] mt-2">
-              Couldn't load services
-            </p>
-            <p className="text-xs text-slate-500 mt-1">
-              Check your connection and try again.
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setLoading(true);
-                setReloadKey((key) => key + 1);
-              }}
-              className="mt-3 px-4 py-2 rounded-full bg-[#ff6a00] hover:bg-[#a14000] text-white text-xs font-bold active:scale-95 transition-all"
-            >
-              Try again
-            </button>
-          </div>
-        ) : !text ? (
-          // Nothing typed yet: every service, to browse
-          <section className="px-4 pt-2 flex flex-col gap-2">
-            <div>
-              <h2 className="text-base font-bold text-[#0b1c30]">Browse services</h2>
-              <p className="text-xs text-[#5a4136]">
-                {`Helpers who can reach ${areaName}`}
-              </p>
-            </div>
+        <section className="px-4 pt-2 flex flex-col gap-2.5">
+          <h2 className="text-base font-bold text-[#0b1c30]">
+            {query.trim() ? 'Matching jobs' : 'All jobs'}
+          </h2>
 
-            <ServiceGrid services={services} onSelect={selectService} />
-          </section>
-        ) : (
-          <>
-            {matchingServices.length > 0 && (
-              <section className="px-4 pt-2 flex flex-col gap-2">
-                <h2 className="text-base font-bold text-[#0b1c30]">Services</h2>
-
-                <ServiceGrid services={matchingServices} onSelect={selectService} />
-              </section>
-            )}
-
-            <section className="px-4 pt-4 flex flex-col gap-3">
-              {(matchingServices.length > 0 || matchingHelpers.length > 0) && (
-                <h2 className="text-base font-bold text-[#0b1c30]">Helpers</h2>
-              )}
-
-              {matchingHelpers.map((helper) => (
-                <HelperCard key={helper.id} helper={helper} />
-              ))}
-
-              {matchingHelpers.length === 0 && matchingServices.length > 0 && (
-                <div className="bg-white rounded-2xl p-6 text-center border border-slate-100">
-                  <span className="material-symbols-outlined text-slate-400 text-3xl">
-                    person_search
-                  </span>
-                  <p className="text-sm font-semibold text-[#0b1c30] mt-2">
-                    No helpers nearby for this yet
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Partners show up here when they go online near you.
-                  </p>
-                </div>
-              )}
-
-              {matchingHelpers.length === 0 && matchingServices.length === 0 && (
-                <div className="bg-white rounded-2xl p-6 text-center border border-slate-100">
-                  <span className="material-symbols-outlined text-slate-400 text-3xl">
-                    search_off
-                  </span>
-                  <p className="text-sm font-semibold text-[#0b1c30] mt-2">
-                    {`No results for "${query.trim()}"`}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Try a trade like "plumber" or "electrician", or browse all services.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setQuery('')}
-                    className="mt-3 px-4 py-2 rounded-full bg-[#eff4ff] hover:bg-[#dce9ff] text-[#a14000] text-xs font-bold active:scale-95 transition-all"
-                  >
-                    Browse all services
-                  </button>
-                </div>
-              )}
-            </section>
-          </>
-        )}
+          {!loading && !failed && query.trim() && matchingJobs.length === 0 ? (
+            <NoMatchingJobs query={query} onClear={() => setQuery('')} />
+          ) : (
+            <JobList services={matchingJobs} loading={loading} failed={failed} onRetry={reload} />
+          )}
+        </section>
       </main>
 
       <NavigationBar />

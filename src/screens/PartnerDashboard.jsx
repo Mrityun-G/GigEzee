@@ -50,6 +50,19 @@ const PhoneBookingBadge = () => (
   </span>
 );
 
+// What the customer asked for, on a job sent to every partner nearby
+const SharedJobInfo = ({ job }) =>
+  job.isBroadcast ? (
+    <>
+      {job.description && (
+        <p className="mt-1 text-xs text-[#5a4136] leading-snug">{job.description}</p>
+      )}
+      <p className="mt-1 text-[11px] font-semibold text-[#006c49]">
+        Sent to all partners nearby. The first to accept gets it.
+      </p>
+    </>
+  ) : null;
+
 export const PartnerDashboard = () => {
   const {
     isPartnerOnline,
@@ -59,6 +72,7 @@ export const PartnerDashboard = () => {
     hasIncomingJob,
     incomingCountdown,
     incomingJobDetails,
+    jobRadiusKm,
     acceptIncomingJob,
     declineIncomingJob,
     reviews,
@@ -245,7 +259,8 @@ export const PartnerDashboard = () => {
     return () => document.removeEventListener('pointerdown', closeOutside);
   }, [showNotices]);
 
-  const SERVICE_RADIUS_KM = partnerStats.serviceRadiusKm || 5;
+  // Jobs are only sent to partners within jobRadiusKm of the customer
+  const SERVICE_RADIUS_KM = Math.min(partnerStats.serviceRadiusKm || 5, jobRadiusKm);
 
   const getGreeting = () => {
     const hour = new Date().getHours();
@@ -397,7 +412,6 @@ export const PartnerDashboard = () => {
 
   const [selectedServiceId, setSelectedServiceId] = useState('');
   const [serviceExperience, setServiceExperience] = useState('');
-  const [servicePrice, setServicePrice] = useState('');
   const [serviceSaving, setServiceSaving] = useState(false);
 
   // ================================
@@ -499,20 +513,10 @@ export const PartnerDashboard = () => {
     return service?.category || 'General';
   };
 
-  const getServicePrice = (partnerService) => {
-    if (
-      partnerService.price_override !== null &&
-      partnerService.price_override !== undefined
-    ) {
-      return partnerService.price_override;
-    }
-
-    const service = getServiceDetails(
-      partnerService.service_id
-    );
-
-    return service?.price || 0;
-  };
+  // One price for a job, whoever takes it: the request goes to several
+  // partners before anyone has accepted
+  const getServicePrice = (serviceId) =>
+    Number(getServiceDetails(serviceId)?.price || 0);
 
   // ================================
   // OPEN ADD SERVICE MODAL
@@ -522,7 +526,6 @@ export const PartnerDashboard = () => {
     setEditingService(null);
     setSelectedServiceId('');
     setServiceExperience('');
-    setServicePrice('');
     setServiceModalOpen(true);
   };
 
@@ -541,13 +544,6 @@ export const PartnerDashboard = () => {
       String(service.experience_years ?? 0)
     );
 
-    setServicePrice(
-      service.price_override === null ||
-      service.price_override === undefined
-        ? ''
-        : String(service.price_override)
-    );
-
     setServiceModalOpen(true);
   };
 
@@ -564,7 +560,6 @@ export const PartnerDashboard = () => {
     setEditingService(null);
     setSelectedServiceId('');
     setServiceExperience('');
-    setServicePrice('');
   };
 
   // ================================
@@ -595,32 +590,14 @@ export const PartnerDashboard = () => {
       return;
     }
 
-    let priceOverride = null;
-
-    if (servicePrice !== '') {
-      const parsedPrice =
-        Number(servicePrice);
-
-      if (
-        Number.isNaN(parsedPrice) ||
-        parsedPrice < 0
-      ) {
-        showToast(
-          'Please enter a valid price'
-        );
-        return;
-      }
-
-      priceOverride = parsedPrice;
-    }
-
     const payload = {
       partner_id: partnerProfile.id,
       service_id: selectedServiceId,
       experience_years:
         experience || 0,
+      // No longer used for app bookings; kept as it was saved
       price_override:
-        priceOverride
+        editingService?.price_override ?? null
     };
 
     try {
@@ -1434,6 +1411,8 @@ export const PartnerDashboard = () => {
 
             {incomingJobDetails.isPhoneBooking && <PhoneBookingBadge />}
 
+            <SharedJobInfo job={incomingJobDetails} />
+
             <div className="mt-2 space-y-1.5 text-xs text-[#5a4136]">
 
               <p className="flex items-center gap-1.5">
@@ -1820,6 +1799,8 @@ export const PartnerDashboard = () => {
                 </h3>
 
                 {incomingJobDetails.isPhoneBooking && <PhoneBookingBadge />}
+
+                <SharedJobInfo job={incomingJobDetails} />
 
                 <p className="text-xs text-[#5a4136] flex items-center gap-1 mt-0.5">
 
@@ -2752,7 +2733,7 @@ export const PartnerDashboard = () => {
 
                   const price =
                     getServicePrice(
-                      partnerService
+                      partnerService.service_id
                     );
 
                   return (
@@ -3590,46 +3571,11 @@ export const PartnerDashboard = () => {
 
             {/* PRICE */}
 
-            <div className="space-y-1.5 mb-4">
-
-              <label className="text-[11px] font-bold text-[#0b1c30]">
-                Your Price
-              </label>
-
-              <div className="relative">
-
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[#a14000]">
-                  ₹
-                </span>
-
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={servicePrice}
-                  onChange={(e) =>
-                    setServicePrice(
-                      e.target.value
-                    )
-                  }
-                  disabled={serviceSaving}
-                  placeholder={
-                    selectedServiceId
-                      ? String(
-                          getServiceDetails(
-                            selectedServiceId
-                          )?.price || ''
-                        )
-                      : 'Enter price'
-                  }
-                  className="w-full rounded-xl border border-slate-200 bg-[#f8f9ff] pl-8 pr-3 py-2.5 text-sm text-[#0b1c30] focus:outline-none focus:ring-2 focus:ring-[#ff6a00]/40 disabled:opacity-50"
-                />
-              </div>
-
-              <p className="text-[9px] text-slate-400">
-                Leave empty to use the service's default price.
+            {selectedServiceId && (
+              <p className="mb-4 text-xs text-[#5a4136]">
+                {`Customers pay ₹${getServicePrice(selectedServiceId).toLocaleString('en-IN')} for this job. GigEzee sets the price, the same for every partner.`}
               </p>
-            </div>
+            )}
 
             {/* ACTIONS */}
 

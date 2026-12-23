@@ -1,74 +1,24 @@
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React from 'react';
 import { useApp } from '../context/AppContext';
-import { estimateEtaMinutes } from '../lib/geo';
-import { helpersFromServices, withDistance } from '../lib/helpers';
-import { authorizedFetch } from '../lib/authorizedFetch';
+import { useJobs } from '../lib/useJobs';
+import { JobList } from './JobCard';
 
-// Closest first; a helper with no known distance goes last
-const byDistance = (a, b) =>
-  (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity);
-
+// Mounted only while open, so the jobs are loaded when they're needed
 export const EmergencyModal = () => {
+  const { isEmergencyModalOpen } = useApp();
+
+  return isEmergencyModalOpen ? <EmergencySheet /> : null;
+};
+
+const EmergencySheet = () => {
   const app = useApp();
+  const { jobs, loading, failed, reload } = useJobs();
 
   const {
-    isEmergencyModalOpen,
     setIsEmergencyModalOpen,
-    showToast,
-    location,
-    userCoords,
-    handleBookHelper
+    location
   } = app;
-
-  // Online partners for every service, loaded each time the popup opens
-  const [helpers, setHelpers] = useState([]);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    if (!isEmergencyModalOpen) return;
-
-    let isActive = true;
-    setLoading(true);
-
-    // An emergency is the one time the nearest helper matters most,
-    // so the member's position goes with the request and the backend
-    // answers with the partners who can actually reach them
-    const query = userCoords
-      ? `?lat=${userCoords.lat}&lng=${userCoords.lng}`
-      : '';
-
-    authorizedFetch(`/services/with-partners${query}`)
-      .then((services) => {
-        if (isActive) setHelpers(helpersFromServices(services));
-      })
-      .catch((error) => {
-        console.error('Failed to load emergency services:', error);
-        if (isActive) showToast('Could not load available helpers.');
-      })
-      .finally(() => {
-        if (isActive) setLoading(false);
-      });
-
-    return () => {
-      isActive = false;
-    };
-  }, [isEmergencyModalOpen, userCoords]);
-
-  // For each service, the nearest online helper who covers the member
-  const emergencyServices = useMemo(() => {
-    const nearestByService = new Map();
-
-    withDistance(helpers, userCoords)
-      .sort(byDistance)
-      .forEach((helper) => {
-        if (!nearestByService.has(helper.serviceId)) {
-          nearestByService.set(helper.serviceId, helper);
-        }
-      });
-
-    return [...nearestByService.values()].sort(byDistance);
-  }, [helpers, userCoords]);
 
   // Optional dynamic values from AppContext.
   // Existing defaults are retained for compatibility.
@@ -89,20 +39,11 @@ export const EmergencyModal = () => {
     app.emergencyAlertMessage ||
     `Emergency assistance information for ${
       location || 'your selected area'
-    }. Book the nearest available helper below, or call the emergency hotline if anyone is in danger.`;
+    }. Choose a job below to send it to partners near you, or call the emergency hotline if anyone is in danger.`;
 
-
-  if (!isEmergencyModalOpen) return null;
 
   const handleClose = () => {
     setIsEmergencyModalOpen(false);
-  };
-
-  // Opens the normal booking screen with this helper already picked
-  const handleServiceRequest = (helper) => {
-    setIsEmergencyModalOpen(false);
-    handleBookHelper(helper);
-    showToast(`Pick the earliest free slot to book ${helper.name}.`);
   };
 
   return (
@@ -292,150 +233,16 @@ export const EmergencyModal = () => {
               px-1
             "
           >
-            Nearest available helpers
+            What do you need done?
           </h4>
 
-          {loading && emergencyServices.length === 0 ? (
-            <p className="text-sm text-slate-500 text-center py-6">
-              Finding helpers near you…
-            </p>
-          ) : emergencyServices.length === 0 ? (
-            <div
-              className="
-                p-5
-                rounded-2xl
-                bg-white
-                border border-slate-100
-                text-center
-              "
-            >
-              <span
-                className="
-                  material-symbols-outlined
-                  text-3xl
-                  text-slate-400
-                "
-              >
-                emergency
-              </span>
-
-              <p className="text-sm text-slate-600 mt-2">
-                No helpers are online near you right now. Call the hotline below if it's urgent.
-              </p>
-            </div>
-          ) : (
-            emergencyServices.map((helper) => (
-              <button
-                type="button"
-                key={helper.id}
-                onClick={() => handleServiceRequest(helper)}
-                className="
-                  w-full
-                  text-left
-                  p-3.5
-                  rounded-2xl
-                  bg-white
-                  border border-slate-100
-                  shadow-xs
-                  flex items-center justify-between
-                  gap-3
-                  hover:border-orange-300
-                  hover:shadow-sm
-                  transition-all
-                  active:scale-[0.98]
-                  focus-visible:outline-none
-                  focus-visible:ring-2
-                  focus-visible:ring-orange-500
-                "
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div
-                    className="
-                      w-10 h-10
-                      rounded-xl
-                      bg-orange-50
-                      text-orange-600
-                      flex items-center justify-center
-                      shrink-0
-                    "
-                  >
-                    <span
-                      className="
-                        material-symbols-outlined
-                        text-xl
-                      "
-                    >
-                      {helper.serviceIcon || 'home_repair_service'}
-                    </span>
-                  </div>
-
-                  <div className="min-w-0">
-                    <h5
-                      className="
-                        font-bold
-                        text-xs
-                        text-[#0b1c30]
-                        break-words
-                      "
-                    >
-                      {helper.serviceTitle}
-                    </h5>
-
-                    <p
-                      className="
-                        text-[11px]
-                        text-emerald-700
-                        font-medium
-                        flex items-center gap-1
-                        mt-1
-                      "
-                    >
-                      <span
-                        className="
-                          material-symbols-outlined
-                          text-[13px]
-                        "
-                      >
-                        bolt
-                      </span>
-
-                      {helper.distanceKm == null
-                        ? `${helper.name} • Nearby`
-                        : `${helper.name} • ${helper.distance} • ~${estimateEtaMinutes(helper.distanceKm)} mins`}
-                    </p>
-                  </div>
-                </div>
-
-                <div
-                  className="
-                    flex flex-col
-                    items-end
-                    shrink-0
-                    gap-1
-                  "
-                >
-                  <span
-                    className="
-                      font-bold
-                      text-xs
-                      text-red-600
-                    "
-                  >
-                    {`₹${helper.rate}`}
-                  </span>
-
-                  <span
-                    className="
-                      text-[10px]
-                      text-slate-400
-                    "
-                  >
-                    Book
-                  </span>
-                </div>
-              </button>
-            ))
-          )}
+          <JobList
+            services={jobs}
+            loading={loading}
+            failed={failed}
+            onRetry={reload}
+            onOpen={handleClose}
+          />
         </div>
 
         {/* Emergency Hotline */}

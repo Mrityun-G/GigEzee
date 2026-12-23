@@ -49,6 +49,8 @@ TABLES = (
     "client_errors",
     # Added since the first run; re-running the script closes them too
     "booking_recipients",
+    "job_requests",
+    "job_offers",
     "partner_withdrawals",
     "photos",
     "diagnoses",

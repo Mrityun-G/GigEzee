@@ -41,6 +41,7 @@ from app.models.emergency import EmergencyRequest
 from app.models.partner_service import PartnerService
 from app.models.partner_document import PartnerDocument
 from app.models.booking_detail import BookingDetail, BookingExtraCharge, BookingRecipient
+from app.models.job_request import JobOffer, JobRequest
 from app.models.payout import PartnerPayoutAccount, BookingPayout, PartnerWithdrawal
 from app.models.escalation import Complaint, PartnerEscalation
 from app.models.photo import Photo
@@ -60,6 +61,7 @@ from app.routers.booking import router as booking_router
 from app.routers.review import router as review_router
 from app.routers.emergency import router as emergency_router
 from app.routers.booking_sync import router as booking_sync_router
+from app.routers.job_requests import router as job_requests_router
 from app.routers.payment import router as payment_router
 from app.routers.payouts import router as payouts_router
 from app.routers.escalations import router as escalations_router
@@ -149,6 +151,7 @@ app.include_router(booking_router)
 app.include_router(review_router)
 app.include_router(emergency_router)
 app.include_router(booking_sync_router)
+app.include_router(job_requests_router)
 app.include_router(payment_router)
 app.include_router(payouts_router)
 app.include_router(escalations_router)

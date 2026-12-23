@@ -61,6 +61,8 @@ SETTINGS = {
     # 1: a partner must have an approved ID check before they can be
     # booked (off until existing partners have been verified)
     "require_verified_partner": {"default": 0, "min": 0, "max": 1},
+    # How far around the customer a job is offered to partners (km)
+    "job_radius_km": {"default": 5, "min": 1, "max": 50},
     # New bookings one customer can make in any hour
     "max_bookings_per_hour": {"default": 10, "min": 1, "max": 100},
 
@@ -134,6 +136,11 @@ PLATFORM_SETTINGS = {
         "hint": "On: partners without an approved ID check are hidden from customers and can't take jobs. Verify existing partners first.",
         "permission": "partners", "boolean": True,
     },
+    "job_radius_km": {
+        "group": "Trust and abuse limits", "label": "Send jobs to partners within (km)",
+        "hint": "Every online partner this close to the customer is offered the job; the first to accept gets it. A partner who chose a shorter service radius keeps it.",
+        "permission": "settings", "step": 1,
+    },
     "max_bookings_per_hour": {
         "group": "Trust and abuse limits", "label": "New bookings per customer per hour",
         "hint": "Stops fake-booking floods. Extra attempts are refused and recorded as a security event.",
@@ -185,7 +192,7 @@ CONTENT = {
     "faq": [
         {
             "q": "How do I book a helper?",
-            "a": 'From the Home screen, browse verified helpers nearby and tap "Quick Book" on any card. Pick a service, date and time, then confirm — your request is sent instantly.'
+            "a": 'From the Home screen, tap the job you need. Read what it covers, pick a date and time, then send it. Every partner online near you is told at once, and the first to accept is linked to you.'
         },
         {
             "q": "What is the Safety PIN for?",
@@ -201,7 +208,7 @@ CONTENT = {
         },
         {
             "q": "As a partner, how much do I earn from a job?",
-            "a": "You set your own price. GigEzee keeps a {commission_percent}% commission on the job price, and every extra part you add is passed to you in full. The ₹{trust_fee} trust fee is paid by the customer, not you. Your share of each paid job joins your balance in Earnings → Payouts, and you withdraw it whenever you like."
+            "a": "Each job shows what you would earn before you accept it. GigEzee keeps a {commission_percent}% commission on the job price, and every extra part you add is passed to you in full. The ₹{trust_fee} trust fee is paid by the customer, not you. Your share of each paid job joins your balance in Earnings → Payouts, and you withdraw it whenever you like."
         },
         {
             "q": "How do I rate a helper after service?",

@@ -8,6 +8,21 @@ tell cases apart. Times are UTC ISO strings ending in `Z`. Money is rupees.
 
 The full, live schema is at `GET /docs` on the backend (FastAPI).
 
+## Asking partners nearby
+
+A customer's booking goes to every partner online within `job_radius_km`
+(admin Platform Settings, 5 by default) who offers the job and is free then.
+The first to accept is linked to it, and only then is there a booking.
+`{order}` below is the `orderId` the first call returns.
+
+| Method | Path | Who | What |
+|---|---|---|---|
+| POST | `/job-requests` | customer | Body `{"service_id", "latitude", "longitude", "area", "scheduled_at" (epoch ms), "scheduled_label", "duration_minutes"?, "booked_for"?, "expected_total"}`. Returns `{"order", "partners_notified"}`. 409 when no partner is free nearby or the price changed. |
+| POST | `/job-requests/{order}/accept` | partner | 409 when another partner was first, or it was cancelled or timed out. |
+| POST | `/job-requests/{order}/decline` | partner | When every partner has declined, the request closes. |
+| POST | `/job-requests/{order}/cancel` | customer | Only until a partner accepts. |
+| POST | `/job-requests/{order}/expire` | customer | Closes it once its time is up; `OPEN` when it isn't yet. The server also does this by itself. |
+
 ## 1. Job verification (customer and partner apps)
 
 `{order}` is the Firebase order id. These work for bookings in server

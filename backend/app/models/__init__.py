@@ -8,6 +8,7 @@ from app.models.partner_service import PartnerService
 # Every table, so a database built from any one model (the tests build
 # theirs with create_all) has all the tables that model's code touches
 from app.models.booking_detail import BookingDetail, BookingExtraCharge, BookingRecipient  # noqa: E402,F401
+from app.models.job_request import JobOffer, JobRequest  # noqa: E402,F401
 from app.models.payout import PartnerPayoutAccount, BookingPayout, PartnerWithdrawal  # noqa: E402,F401
 from app.models.escalation import Complaint, PartnerEscalation  # noqa: E402,F401
 from app.models.photo import Photo  # noqa: E402,F401

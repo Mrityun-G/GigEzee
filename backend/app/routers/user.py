@@ -13,6 +13,7 @@ from app.database import get_db
 from app.file_checks import read_checked
 from app.models.booking import Booking
 from app.models.booking_detail import BookingDetail
+from app.models.job_request import JobRequest
 from app.models.partner_document import PartnerDocument
 from app.models.user import User
 from app.models.partner import Partner
@@ -430,7 +431,14 @@ def delete_my_account(
         if partner else None
     )
 
-    if open_as_customer or open_as_partner:
+    # Partners nearby are looking at it right now
+    waiting = db.query(JobRequest.order_id).filter(
+        JobRequest.user_id == caller.id,
+        JobRequest.status == "OPEN",
+        JobRequest.expires_at > datetime.utcnow()
+    ).first()
+
+    if open_as_customer or open_as_partner or waiting:
         raise HTTPException(
             status_code=409,
             detail=(

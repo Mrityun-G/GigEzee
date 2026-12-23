@@ -34,7 +34,6 @@ const DiagnoseScreen = screen(() => import('./screens/DiagnoseScreen'), 'Diagnos
 const PaymentScreen = screen(() => import('./screens/PaymentScreen'), 'PaymentScreen');
 const AdminEscalationsScreen = screen(() => import('./screens/AdminEscalationsScreen'), 'AdminEscalationsScreen');
 const LiveTrackingScreen = screen(() => import('./screens/LiveTrackingScreen'), 'LiveTrackingScreen');
-const NearbyMapScreen = screen(() => import('./screens/NearbyMapScreen'), 'NearbyMapScreen');
 const PartnerDashboard = screen(() => import('./screens/PartnerDashboard'), 'PartnerDashboard');
 const ProfileScreen = screen(() => import('./screens/ProfileScreen'), 'ProfileScreen');
 const EditProfileScreen = screen(() => import('./screens/EditProfileScreen'), 'EditProfileScreen');
@@ -64,7 +63,6 @@ const SCREENS = {
   diagnose: DiagnoseScreen,
   payment: PaymentScreen,
   tracking: LiveTrackingScreen,
-  nearbyMap: NearbyMapScreen,
   partner: PartnerDashboard,
   profile: ProfileScreen,
   editProfile: EditProfileScreen,

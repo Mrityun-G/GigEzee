@@ -15,7 +15,7 @@ const MAX_NOTE = 500;
 
 // GigEzee AI as a simple chat. The member tells the bot what is wrong
 // (typed or spoken), the bot asks for a photo, and its answer comes back
-// in the chat with the helper to book.
+// in the chat with the job to book.
 //
 // The talking part stays on the phone: everything they said goes to
 // the AI together with the photo, as one request.
@@ -64,7 +64,7 @@ export const DiagnoseScreen = () => {
   const {
     navigateTo,
     showToast,
-    setSelectedService,
+    openJob,
     setDiagnosis,
     language
   } = useApp();
@@ -200,22 +200,20 @@ export const DiagnoseScreen = () => {
   };
 
   // Book the service the AI pointed at, carrying the photo and the
-  // causes through so the helper sees them
+  // causes through so the partner who takes it sees them
   const bookSuggestedService = () => {
     const match = services.find(
       (service) => service.title === result?.service_title
     );
 
     if (!match) {
-      showToast('Please pick a service from the home screen.');
+      showToast('Please pick a job from the home screen.');
       navigateTo('home');
       return;
     }
 
-    setSelectedService(match);
     setDiagnosis(result);
-    navigateTo('home');
-    showToast(`Showing helpers for ${match.title}.`);
+    openJob(match);
   };
 
   const urgency = result ? urgencyInfo(result.urgency) : null;
@@ -445,7 +443,7 @@ export const DiagnoseScreen = () => {
 
                 <div>
                   <h2 className="text-sm font-bold text-[#0b1c30]">
-                    What a helper will check
+                    What the partner will check
                   </h2>
                   <p className="text-[11px] text-[#5a4136]">
                     {confidenceNote(result.confidence)}
@@ -476,7 +474,7 @@ export const DiagnoseScreen = () => {
                 ))}
 
                 <p className="text-[10px] text-slate-400 leading-relaxed">
-                  These are things to check, not a confirmed fault. The helper
+                  These are things to check, not a confirmed fault. The partner
                   will tell you for certain once they see it, and nothing is
                   charged until you agree.
                 </p>
@@ -485,7 +483,7 @@ export const DiagnoseScreen = () => {
               {result.questions_for_member?.length > 0 && (
                 <div className="bg-[#eff4ff] rounded-2xl p-3.5 border border-[#dce1ff] flex flex-col gap-2">
                   <p className="text-sm font-bold text-[#0b1c30]">
-                    The helper may ask you
+                    The partner may ask you
                   </p>
 
                   <ul className="flex flex-col gap-1.5">
@@ -510,7 +508,7 @@ export const DiagnoseScreen = () => {
                     onClick={bookSuggestedService}
                     className="w-full py-3.5 rounded-xl bg-[#ff6a00] hover:bg-[#a14000] text-white text-sm font-bold active:scale-95 transition-all"
                   >
-                    {`Find a ${result.service_title} helper`}
+                    {`Book ${result.service_title}`}
                   </button>
                 ) : (
                   <button

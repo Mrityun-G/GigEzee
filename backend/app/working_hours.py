@@ -126,3 +126,27 @@ def working_hours_fields(partner) -> dict:
         "working_hours": partner.working_hours or None,
         "days_off": upcoming_days_off(partner.days_off)
     }
+
+
+# Partners' hours are on India's clock; stored times are UTC
+INDIA = timedelta(hours=5, minutes=30)
+
+
+def works_at(partner, start_utc: datetime, minutes: int) -> bool:
+    """Whether a job fits the partner's hours that day. The app's
+    fitsWorkingHours (src/lib/workingHours.js) is the same rule."""
+    start = start_utc + INDIA
+
+    if start.date().isoformat() in (partner.days_off or []):
+        return False
+
+    if not partner.working_hours:
+        return True
+
+    hours = partner.working_hours.get(DAY_KEYS[start.weekday()])
+
+    if not hours:
+        return False
+
+    begins = start.hour * 60 + start.minute
+    return _minutes(hours["start"]) <= begins and begins + minutes <= _minutes(hours["end"])
