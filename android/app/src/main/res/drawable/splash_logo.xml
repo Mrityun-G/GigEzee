@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- public/logo.svg for the opening screen; Android crops this to a circle two thirds as wide -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="400"
+    android:viewportHeight="400">
+    <group android:translateX="100" android:translateY="100">
+        <path android:pathData="M44,0 H156 A44,44 0 0 1 200,44 V156 A44,44 0 0 1 156,200 H44 A44,44 0 0 1 0,156 V44 A44,44 0 0 1 44,0 z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startColor="#1B2A5E" android:endColor="#111A3A"
+                    android:startX="0" android:startY="0" android:endX="200" android:endY="200" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M78,62 a22,22 0 1,1 44,0 a22,22 0 1,1 -44,0 z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startColor="#FF7A1A" android:endColor="#FF5500"
+                    android:startX="78" android:startY="40" android:endX="122" android:endY="84" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M54,148 C54,116 76,100 100,100 C124,100 146,116 146,148"
+            android:strokeWidth="14" android:strokeLineCap="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startColor="#FF7A1A" android:endColor="#FF5500"
+                    android:startX="54" android:startY="100" android:endX="146" android:endY="148" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M44,88 a14,14 0 1,1 28,0 a14,14 0 1,1 -28,0 z" android:fillColor="#E6FFFFFF" />
+        <path android:pathData="M128,88 a14,14 0 1,1 28,0 a14,14 0 1,1 -28,0 z" android:fillColor="#E6FFFFFF" />
+        <path android:pathData="M30,148 C30,128 44,118 58,118 C64,118 70,120 76,124"
+            android:strokeColor="#D9FFFFFF" android:strokeWidth="8" android:strokeLineCap="round" />
+        <path android:pathData="M170,148 C170,128 156,118 142,118 C136,118 130,120 124,124"
+            android:strokeColor="#D9FFFFFF" android:strokeWidth="8" android:strokeLineCap="round" />
+    </group>
+</vector>
