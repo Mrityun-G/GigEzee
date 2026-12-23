@@ -24,7 +24,7 @@ The older Vercel addresses (koodam-app.vercel.app and gigezee-admin-portal.verce
 - **Multi-Language & Voice Support** — UI translations for **English**, **Tamil**, and **Kannada** (`src/lib/translations.js`), plus voice input (Web Speech API on web, Gnani speech-to-text on Android).
 - **Book for Family & Referrals** — Book services on behalf of children, parents, or relatives, plus customer and partner referral flows.
 - **Trust, Safety & Staff Governance** — Partner KYC review (Aadhaar, PAN, Voter ID, police certificate), working hours, strikes/suspensions, customer complaints & disputes, role-based admin permissions, staff MFA recovery codes, and audit logs.
-- **Android APKs** — Packaged with Capacitor (`in.gigezee.app`) to build separate Customer (`gigezee-member.apk`) and Partner (`gigezee-partner.apk`) Android builds.
+- **Android APKs** — Packaged with Capacitor (`in.gigezee.app` for customers, `in.gigezee.partner` for partners) to build separate Customer (`gigezee-member.apk`) and Partner (`gigezee-partner.apk`) Android builds.
 
 ---
 

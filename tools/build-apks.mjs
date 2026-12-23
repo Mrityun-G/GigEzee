@@ -55,17 +55,39 @@ const run = (command, args, env) => {
   });
 
   if (result.status !== 0) {
-    console.error(`\nFAILED: ${command} ${args.join(' ')}`);
-    process.exit(result.status || 1);
+    // Thrown, not process.exit(), so the project files are put back below
+    throw new Error(`FAILED: ${command} ${args.join(' ')}`);
   }
 };
 
 const APPS = [
-  { portal: 'member', name: 'GigEzee', file: 'gigezee-member.apk' },
-  { portal: 'partner', name: 'GigEzee Partner', file: 'gigezee-partner.apk' }
+  { portal: 'member', id: 'in.gigezee.app', name: 'GigEzee', file: 'gigezee-member.apk' },
+  { portal: 'partner', id: 'in.gigezee.partner', name: 'GigEzee Partner', file: 'gigezee-partner.apk' }
 ];
 
+// The build stops if google-services.json doesn't list an app's id. When the
+// file is older than the partner app's own registration, the partner app
+// borrows the customer app's entry: Google sign-in still works, because it
+// goes by the id and fingerprint registered in Firebase, and crash reports
+// arrive under the customer app.
+const withEveryApp = (json) => {
+  const settings = JSON.parse(json);
+  const idOf = (client) => client.client_info.android_client_info?.package_name;
+
+  for (const { id, portal } of APPS) {
+    if (settings.client.some((client) => idOf(client) === id)) continue;
+
+    const borrowed = structuredClone(settings.client.find((client) => idOf(client) === APPS[0].id));
+    borrowed.client_info.android_client_info.package_name = id;
+    settings.client.push(borrowed);
+    console.log(`google-services.json has no ${id}: the ${portal} app uses the customer app's entry.`);
+  }
+
+  return JSON.stringify(settings, null, 2);
+};
+
 const originalStrings = readFileSync(strings, 'utf8');
+const originalFirebase = existsSync(firebaseSettings) ? readFileSync(firebaseSettings, 'utf8') : null;
 
 mkdirSync(outDir, { recursive: true });
 
@@ -74,7 +96,7 @@ if (backend.startsWith('http://')) {
   console.log('A phone can only reach that while it is on the same Wi-Fi.\n');
 }
 
-if (existsSync(firebaseSettings)) {
+if (originalFirebase) {
   console.log('Crash reports: on (Firebase Crashlytics).');
 } else {
   console.log('Crash reports: OFF. android/app/google-services.json is missing;');
@@ -82,16 +104,18 @@ if (existsSync(firebaseSettings)) {
 }
 
 try {
+  if (originalFirebase) writeFileSync(firebaseSettings, withEveryApp(originalFirebase));
+
   for (const app of APPS) {
     console.log(`\n=== Building the ${app.portal} app ===`);
 
-    // The two apps share one id, so they are for separate phones; the
-    // name is what tells them apart on the home screen
+    // The name is what tells the two apart on the home screen
     writeFileSync(
       strings,
       originalStrings
         .replace(/(<string name="app_name">)[^<]*/, `$1${app.name}`)
         .replace(/(<string name="title_activity_main">)[^<]*/, `$1${app.name}`)
+        .replace(/(<string name="(?:package_name|custom_url_scheme)">)[^<]*/g, `$1${app.id}`)
     );
 
     run('npx', ['vite', 'build', '--logLevel', 'error'], {
@@ -101,7 +125,7 @@ try {
 
     run('npx', ['cap', 'sync', 'android']);
     const gradlew = process.platform === 'win32' ? 'android/gradlew.bat' : 'android/gradlew';
-    run(join(root, gradlew), ['-p', 'android', 'assembleDebug']);
+    run(join(root, gradlew), ['-p', 'android', 'assembleDebug', `-PgigezeeAppId=${app.id}`]);
 
     copyFileSync(builtApk, join(outDir, app.file));
     console.log(`BUILT ${app.file}`);
@@ -109,7 +133,8 @@ try {
 } finally {
   // Never leave the project renamed
   writeFileSync(strings, originalStrings);
+  if (originalFirebase) writeFileSync(firebaseSettings, originalFirebase);
 }
 
-console.log('\nDone. Install these on the two phones:');
+console.log('\nDone. Both can be installed on one phone:');
 for (const app of APPS) console.log(`   ${join(outDir, app.file)}`);

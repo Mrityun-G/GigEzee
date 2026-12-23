@@ -10,7 +10,8 @@ use it: their errors go to the admin console, as the apps' also do.
    in the Firebase console. It is the project the apps already sign in with.
 2. Under **Your apps**, choose **Add app** → **Android**.
 3. Android package name: `in.gigezee.app`. Leave the rest empty and
-   choose **Register app**.
+   choose **Register app**. Repeat for the partner app,
+   `in.gigezee.partner`; the file you download last covers both.
 4. **Download google-services.json**, then skip the console's remaining
    steps: the code already has them.
 5. On the computer that builds the APKs, put the file at
@@ -38,7 +39,8 @@ shows in the console within about five minutes.
 
 ## Reading reports
 
-- Both apps have the same package name, so they appear as one app. In a
+- If `google-services.json` has no `in.gigezee.partner`, the partner app's
+  reports arrive under the customer app. In a
   report's **Keys**, `app` says `member` or `partner`, and `screen` says
   where a JavaScript error happened.
 - JavaScript errors are listed as **Non-fatals**. Their function names are
