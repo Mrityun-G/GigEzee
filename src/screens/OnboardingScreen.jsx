@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { phoneProblem, isValidPhone } from '../lib/validators';
+import { BookingPlace } from '../components/BookingPlace';
 
 // What happens straight after someone signs up.
 //
@@ -95,7 +96,8 @@ export const OnboardingScreen = () => {
     setSaving(true);
 
     try {
-      if (area.trim()) {
+      // A customer's area comes from their phone, with its position
+      if (isPartner && area.trim()) {
         setLocation(area.trim());
       }
 
@@ -133,10 +135,10 @@ export const OnboardingScreen = () => {
     setLocating(true);
 
     try {
-      const detected = await detectLocation?.();
+      const place = await detectLocation();
 
-      if (detected) {
-        setArea(detected);
+      if (place?.label) {
+        setArea(place.label);
       } else {
         showToast('Could not find your location. Please type your area.');
       }
@@ -222,12 +224,8 @@ export const OnboardingScreen = () => {
     <StepShell
       icon={MapPin}
       tint="bg-[#ffdbcc] text-[#7b2f00]"
-      title={isPartner ? 'Where do you work?' : 'Where do you need help?'}
-      blurb={
-        isPartner
-          ? 'We show your jobs from this area first. You can set how far you travel from your dashboard.'
-          : 'We use this to send your booking to partners close to you. You can change it from the top of the Home screen.'
-      }
+      title="Where do you work?"
+      blurb="We show your jobs from this area first. You can set how far you travel from your dashboard."
     >
       <label className="block">
         <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
@@ -252,6 +250,19 @@ export const OnboardingScreen = () => {
         <Navigation size={15} />
         {locating ? 'Finding you…' : 'Use my current location'}
       </button>
+    </StepShell>
+  );
+
+  // Showing this step asks for the location permission, with the reason
+  // on screen
+  const memberPlaceStep = (
+    <StepShell
+      icon={MapPin}
+      tint="bg-[#ffdbcc] text-[#7b2f00]"
+      title="Where do you need help?"
+      blurb="We find your location from your phone, to send your booking to partners close to you. Please allow it when asked."
+    >
+      <BookingPlace />
     </StepShell>
   );
 
@@ -345,7 +356,7 @@ export const OnboardingScreen = () => {
 
   const steps = isPartner
     ? [languageStep, contactStep, areaStep, partnerReadyStep]
-    : [languageStep, contactStep, areaStep, memberReadyStep];
+    : [languageStep, contactStep, memberPlaceStep, memberReadyStep];
 
   const isLast = step === steps.length - 1;
 

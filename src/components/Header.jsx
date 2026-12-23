@@ -1,17 +1,15 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
-import { locationBlockedMessage } from '../lib/geo';
-import { reverseGeocode, searchPlaces } from '../lib/places';
-import { useGoogleMaps } from '../lib/googleMaps';
+import { placeName } from '../lib/geo';
+import { LocationPicker } from './LocationPicker';
 
 export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
   const {
     location,
-    setLocation,
     userCoords,
-    setUserCoords,
-    showToast,
+    locationStatus,
+    detectLocation,
     navigateTo,
     notifications: allNotifications,
     markNotificationsRead,
@@ -32,107 +30,13 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
   // A new photo gets a fresh chance to load
   useEffect(() => setAvatarFailed(false), [headerAvatar]);
 
-  const [locating, setLocating] = useState(false);
-
-  // Detect where the user is from the device GPS
-  const detectLocation = (announce = false) => {
-    if (!navigator.geolocation) {
-      if (announce) showToast('Location is not supported on this device.');
-      return;
-    }
-
-    setLocating(true);
-
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const { latitude, longitude } = position.coords;
-        setUserCoords({ lat: latitude, lng: longitude });
-
-        try {
-          const detectedLocation = await reverseGeocode({
-            lat: latitude,
-            lng: longitude
-          });
-
-          if (detectedLocation) {
-            setLocation(detectedLocation);
-            if (announce) showToast(`Location set to ${detectedLocation}`);
-          }
-        } catch (error) {
-          console.error('Location lookup failed:', error);
-        } finally {
-          setLocating(false);
-          setShowLocationMenu(false);
-        }
-      },
-      (error) => {
-        console.warn(
-          'Unable to detect user location:',
-          error.message
-        );
-        setLocating(false);
-        if (announce) {
-          showToast(
-            error.code === 1
-              ? locationBlockedMessage('Allow location access for this site, then try again.')
-              : 'Your location is unavailable right now. Check that device location is turned on.',
-            6000
-          );
-        }
-      },
-      {
-        enableHighAccuracy: false,
-        timeout: 10000,
-        maximumAge: 300000
-      }
-    );
-  };
-
-  // Detect once per session; a place picked by hand is kept too
+  // Read on the first screen after signing in, and tried again on the next
+  // one if nothing was found
   useEffect(() => {
     if (!userCoords) {
       detectLocation();
     }
   }, []);
-
-  // Search for an area by name
-  const googleMaps = useGoogleMaps();
-  const [placeQuery, setPlaceQuery] = useState('');
-  const [placeResults, setPlaceResults] = useState([]);
-  const [searchingPlaces, setSearchingPlaces] = useState(false);
-
-  const submitPlaceSearch = async (event) => {
-    event.preventDefault();
-    const query = placeQuery.trim();
-    if (query.length < 3) return;
-
-    setSearchingPlaces(true);
-
-    try {
-      setPlaceResults(await searchPlaces(query, userCoords));
-    } catch (error) {
-      console.error('Place search failed:', error);
-      showToast('Could not search places. Please try again.');
-    } finally {
-      setSearchingPlaces(false);
-    }
-  };
-
-  const pickPlace = async (place) => {
-    try {
-      setUserCoords(await place.locate());
-    } catch (error) {
-      console.error('Place lookup failed:', error);
-      showToast('Could not find that place. Please try again.');
-      return;
-    }
-
-    setLocation(place.label);
-    setShowLocationMenu(false);
-    setPlaceResults([]);
-    setPlaceQuery('');
-    showToast(`Location set to ${place.label}`);
-  };
 
   const notifications = allNotifications.filter(
     n => n.target === 'member'
@@ -218,7 +122,7 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
                 className="flex items-center gap-0.5 text-left text-primary min-h-[20px] group"
               >
                 <span className="text-[11px] font-bold truncate max-w-[130px] min-[400px]:max-w-[180px] tab:max-w-none text-[#a14000]">
-                  {location || 'Detecting location...'}
+                  {placeName({ location, userCoords, locationStatus })}
                 </span>
 
                 <span className="material-symbols-outlined text-[15px] leading-none text-[#a14000] group-hover:translate-y-0.5 transition-transform">
@@ -357,79 +261,7 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
         </div>
       </header>
 
-      {/* Location Modal */}
-      {showLocationMenu && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-white rounded-3xl p-5 shadow-2xl border border-slate-100 animate-in zoom-in-95 duration-150">
-
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[#a14000]">
-                  location_on
-                </span>
-
-                <h3 className="font-bold text-[#0b1c30] text-base">
-                  Select Neighborhood
-                </h3>
-              </div>
-
-              <button
-                onClick={() => setShowLocationMenu(false)}
-                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 hover:bg-slate-200"
-              >
-                <span className="material-symbols-outlined text-sm">
-                  close
-                </span>
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <button
-                onClick={() => detectLocation(true)}
-                disabled={locating}
-                className="flex items-center gap-2 p-3 rounded-2xl text-left text-sm font-semibold bg-[#eff4ff] text-[#a14000] border-2 border-[#ff6a00] disabled:opacity-60"
-              >
-                <span className="material-symbols-outlined text-lg">my_location</span>
-                {locating ? 'Finding you…' : 'Use my current location'}
-              </button>
-
-              <form onSubmit={submitPlaceSearch} className="flex gap-2">
-                <input
-                  value={placeQuery}
-                  onChange={(event) => setPlaceQuery(event.target.value)}
-                  placeholder="Search area, e.g. Velachery"
-                  className="flex-1 min-w-0 rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-[#0b1c30] focus:outline-none focus:ring-2 focus:ring-[#ff6a00]/40"
-                />
-                <button
-                  type="submit"
-                  disabled={searchingPlaces || placeQuery.trim().length < 3}
-                  className="px-4 rounded-2xl bg-[#ff6a00] text-white text-xs font-bold disabled:opacity-50"
-                >
-                  {searchingPlaces ? '…' : 'Search'}
-                </button>
-              </form>
-
-              {placeResults.map((place) => (
-                <button
-                  key={place.id}
-                  onClick={() => pickPlace(place)}
-                  className="flex items-center gap-2 p-3 rounded-2xl text-left text-sm font-semibold bg-slate-50 hover:bg-slate-100 text-[#0b1c30]"
-                >
-                  <span className="material-symbols-outlined text-slate-400 text-lg">location_on</span>
-                  <span className="truncate">{place.label}</span>
-                </button>
-              ))}
-
-              {/* Google requires its name beside results shown without a map */}
-              {googleMaps === 'ready' && (
-                <p translate="no" className="text-[11px] text-slate-500 text-right">
-                  Google Maps
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {showLocationMenu && <LocationPicker onClose={() => setShowLocationMenu(false)} />}
     </>
   );
 };
