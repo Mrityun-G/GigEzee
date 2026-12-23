@@ -35,6 +35,7 @@ GitHub deploys code, not settings.
 - **`backend/.env` changed:** `git pull`, then run `secrets` and `backend`.
 - **`.env.production` changed:** `git pull`, then run `frontend`. It also
   updates the copy that automatic deploys use.
+- **Google Maps key:** made by the `maps` step ([GOOGLE-MAPS.md](GOOGLE-MAPS.md)).
 - The nightly backup job keeps the code it was made with. Run `backup` after
   changing `backend/scripts/backup_database.py`.
 

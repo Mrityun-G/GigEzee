@@ -16,7 +16,7 @@ The older Vercel addresses (koodam-app.vercel.app and gigezee-admin-portal.verce
 
 - **Customer, Partner & Admin Portals** — Dedicated flows for customers (`/`), service partners (`/partner` or `VITE_PORTAL=partner`), and staff operations (`src/admin` / `admin-portal/`).
 - **AI Problem Diagnosis** — Customers can photograph a repair issue for automated diagnosis and service matching powered by Cohere Command A Vision (`COHERE_API_KEY`, with Anthropic Claude via `ANTHROPIC_API_KEY` retained for future use and an optional canned dev mode via `GIGEZEE_FAKE_AI`).
-- **Live GPS Tracking & Nearby Map** — Real-time partner availability, neighborhood discovery, and live job tracking using Firebase Realtime Database and Leaflet/OpenStreetMap (with optional OSRM routing via `VITE_OSRM_URL`).
+- **Live GPS Tracking & Nearby Map** — Real-time partner availability, neighborhood discovery, and live job tracking using Firebase Realtime Database and Google Maps (`VITE_GOOGLE_MAPS_API_KEY`, see `docs/GOOGLE-MAPS.md`), or Leaflet/OpenStreetMap with OSRM routing while no key is set.
 - **Double OTP Verification & Job Evidence** — Server-issued arrival and completion codes (`POST /jobs/{order}/arrival/*` and `completion/*`) with optional Twilio SMS delivery, plus before/during/after photo and video evidence uploads stored in Supabase Storage.
 - **Payments, Ledger & Partner Payouts** — Razorpay checkout and webhook verification, cash job confirmation, refunds, an append-only financial ledger, configurable trust fee and platform commission, and partner payouts/withdrawals via Razorpay Route and RazorpayX.
 - **Offline Phone Booking (IVR)** — Twilio-powered voice booking flow for customers without smartphones.
@@ -30,7 +30,7 @@ The older Vercel addresses (koodam-app.vercel.app and gigezee-admin-portal.verce
 
 ## Tech Stack
 
-- **Frontend:** React 18, Vite 6, Tailwind CSS 3, Leaflet / React-Leaflet, Lucide Icons, Capacitor 8 (Android)
+- **Frontend:** React 18, Vite 6, Tailwind CSS 3, Google Maps, Leaflet / React-Leaflet, Lucide Icons, Capacitor 8 (Android)
 - **Backend:** FastAPI, Uvicorn, SQLAlchemy 2, Pydantic, Python
 - **Auth, Data & Storage:** Firebase Authentication, Firebase Realtime Database, Firebase Storage, Supabase (PostgreSQL & Storage)
 - **Integrations:** Razorpay / RazorpayX, Twilio (SMS & IVR), Cohere Vision / Anthropic Claude, Gnani Speech-to-Text

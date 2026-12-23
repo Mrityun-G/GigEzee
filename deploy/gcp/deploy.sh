@@ -10,6 +10,9 @@
 #   bash deploy/gcp/deploy.sh alerts     # emails when the API is down or costs grow
 #   bash deploy/gcp/deploy.sh all        # all of the above, in that order
 #
+# Google Maps instead of OpenStreetMap (docs/GOOGLE-MAPS.md):
+#   bash deploy/gcp/deploy.sh maps       # once: make a limited key, then publish the websites with it
+#
 # Deploying by itself when a change is merged (docs/AUTO-DEPLOY.md):
 #   bash deploy/gcp/deploy.sh auto-deploy  # once, after switch-db: let GitHub deploy
 #
@@ -83,6 +86,7 @@ WEB_SECRET="gigezee-web-env"   # a copy of .env.production, for GitHub's builds
 GITHUB_REPO_ID="1397049778"    # Mrityun-G/GigEzee; stays the same if it's renamed
 GITHUB_POOL="github"           # these two names are also in .github/workflows/deploy.yml
 GITHUB_PROVIDER="gigezee"
+MAPS_KEY="gigezee-maps"
 FIREBASE_TOOLS="firebase-tools@14.27.0"
 use_region() { REGION="$1"; IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/api"; }
 use_region "$REGION"
@@ -321,6 +325,43 @@ Turn it on once, by hand:
 This doesn't touch the Firebase project the apps sign in with.
 MSG
   exit 1
+}
+
+# Anyone can read this key in the websites, so Google only accepts it from our
+# own addresses. The Android apps' pages are https://localhost.
+maps() {
+  [ -f .env.production ] || { echo "No .env.production. Run the frontend step first. Nothing was changed."; exit 1; }
+
+  say "Turning on Google's map services"
+  local apis=(maps-backend geocoding-backend places routes) api
+  gc services enable apikeys.googleapis.com "${apis[@]/%/.googleapis.com}"
+
+  local limits=(--display-name "GigEzee maps (websites and Android apps)"
+    "--allowed-referrers=https://${PROJECT_ID}.web.app/*,https://${ADMIN_SITE}.web.app/*,https://localhost/*")
+  for api in "${apis[@]}"; do limits+=("--api-target=service=${api}.googleapis.com"); done
+
+  say "The map key"
+  if gc services api-keys describe "$MAPS_KEY" >/dev/null 2>&1; then
+    gc services api-keys update "$MAPS_KEY" "${limits[@]}" >/dev/null
+  else
+    # gcloud prints the new key, so its answer is hidden
+    gc services api-keys create --key-id "$MAPS_KEY" "${limits[@]}" >"$WORK/maps-key.log" 2>&1 \
+      || { sed 's/AIza[A-Za-z0-9_-]*/(key hidden)/g' "$WORK/maps-key.log"; exit 1; }
+  fi
+
+  local key; key="$(gc services api-keys get-key-string "$MAPS_KEY" --format 'value(keyString)')"
+  [ -n "$key" ] || { echo "Google didn't give back the key. Nothing was published. Run this step again."; exit 1; }
+
+  # Everything but the old key, then the new one
+  (umask 077; { grep -v '^VITE_GOOGLE_MAPS_API_KEY=' .env.production || true; } > "$WORK/web.env")
+  printf 'VITE_GOOGLE_MAPS_API_KEY=%s\n' "$key" >> "$WORK/web.env"
+  cat "$WORK/web.env" > .env.production
+  echo "Saved in .env.production. There is no need to copy it anywhere."
+
+  frontend
+
+  echo "Google Maps can take 5 minutes to accept a new key. Until then the sites keep using OpenStreetMap."
+  echo "Next, set the daily limits in docs/GOOGLE-MAPS.md."
 }
 
 build_websites() {
@@ -960,7 +1001,7 @@ ci_websites() {  # run by .github/workflows/deploy.yml, after npm ci
 }
 
 case "${1:-}" in
-  setup|secrets|backend|backup|frontend|alerts|database) "$1" ;;
+  setup|secrets|backend|backup|frontend|alerts|maps|database) "$1" ;;
   copy-db) copy_db ;;
   switch-db) switch_db ;;
   retire-old) retire_old ;;
@@ -970,5 +1011,5 @@ case "${1:-}" in
   ci-api) ci_api ;;
   ci-websites) ci_websites ;;
   all) setup; secrets; backend; backup; frontend; alerts ;;
-  *) sed -n '2,32p' "$0"; exit 1 ;;
+  *) sed -n '2,35p' "$0"; exit 1 ;;
 esac

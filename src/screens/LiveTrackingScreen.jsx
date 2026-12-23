@@ -780,13 +780,17 @@ export const LiveTrackingScreen = () => {
               mapExpanded ? 'h-[420px]' : 'h-44'
             }`}
           >
-            <LiveMap
-              partnerLocation={partnerLocation}
-              destination={destinationCoords}
-              route={liveRoute?.path}
-              interactive={mapExpanded}
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#0b1c30]/90 via-[#0b1c30]/10 to-transparent pointer-events-none"></div>
+            {/* The caption sits below the map: the map's logo and credits, along
+                its bottom edge, must stay visible */}
+            <div className="absolute inset-x-0 top-0 bottom-14">
+              <LiveMap
+                partnerLocation={partnerLocation}
+                destination={destinationCoords}
+                route={liveRoute?.path}
+                interactive={mapExpanded}
+              />
+            </div>
+            <div className="absolute inset-x-0 bottom-0 h-14 bg-[#0b1c30]"></div>
 
             <div className="relative z-10 flex items-center justify-between">
               <div className="flex items-center gap-2 text-white">
