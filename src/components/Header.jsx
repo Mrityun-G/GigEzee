@@ -1,6 +1,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
+import { locationBlockedMessage } from '../lib/geo';
 import { reverseGeocode, searchPlaces } from '../lib/places';
 import { useGoogleMaps } from '../lib/googleMaps';
 
@@ -71,7 +72,12 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
         );
         setLocating(false);
         if (announce) {
-          showToast('Allow location access for this site, then try again.');
+          showToast(
+            error.code === 1
+              ? locationBlockedMessage('Allow location access for this site, then try again.')
+              : 'Your location is unavailable right now. Check that device location is turned on.',
+            6000
+          );
         }
       },
       {

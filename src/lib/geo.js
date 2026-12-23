@@ -1,3 +1,4 @@
+import { isAndroidApp } from './nativeGoogle.js';
 import { reverseGeocode } from './places.js';
 
 const EARTH_RADIUS_KM = 6371;
@@ -22,6 +23,14 @@ export const estimateEtaMinutes = (distanceKm, avgSpeedKmh = 22) => {
   if (distanceKm == null) return null;
   return Math.max(1, Math.round((distanceKm / avgSpeedKmh) * 60));
 };
+
+// What to say when location is refused. The Android apps have no browser
+// setting to change, and once Android stops asking, the phone's Settings
+// is the only place left to allow it.
+export const locationBlockedMessage = (onWebsite) =>
+  isAndroidApp()
+    ? "Location is blocked. In your phone's Settings, open Apps, choose this app, tap Permissions and allow Location. Then try again."
+    : onWebsite;
 
 // Where the device is, as a place name. Resolves to '' when the person
 // refuses the permission or the lookup fails — the caller decides what

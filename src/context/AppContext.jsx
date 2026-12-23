@@ -47,7 +47,7 @@ import { CLOSED_BOOKING_STATUSES, isClosedBooking, wasJobCancelled } from '../li
 import { authorizedFetch, authorizedFetchOrNull } from '../lib/authorizedFetch';
 import { PORTAL } from '../lib/portal';
 import { chooseGoogleAccount, forgetGoogleAccount, isAndroidApp } from '../lib/nativeGoogle';
-import { detectPlaceName } from '../lib/geo';
+import { detectPlaceName, locationBlockedMessage } from '../lib/geo';
 import { EVENTS, startAnalytics, track, trackScreen } from '../lib/analytics';
 import { setErrorScreen, startErrorTracking } from '../lib/errorTracking';
 
@@ -1372,14 +1372,17 @@ const hasLiveRequest = Boolean(
 
         (err) => {
           const messages = {
-            1: 'Location is blocked. Allow location for this site in your browser (and turn on Windows location services), then tap Start again.',
+            1: locationBlockedMessage(
+              'Location is blocked. Allow location for this site in your browser (and turn on Windows location services), then tap Start again.'
+            ),
             2: 'Your location is unavailable right now. Check that device location is turned on.',
             3: 'Getting your location timed out. Please tap Start again.'
           };
 
           showToast(
             messages[err.code] ||
-            `Location error: ${err.message}`
+            `Location error: ${err.message}`,
+            6000
           );
 
           // Stop the watch too, or it keeps running while the UI shows stopped

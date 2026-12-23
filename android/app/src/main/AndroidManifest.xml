@@ -55,6 +55,15 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <!-- Live GPS sharing on a job, and finding partners and jobs nearby.
+         Android asks the person the first time; without these two lines it
+         refuses at once and never asks. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature
+        android:name="android.hardware.location.gps"
+        android:required="false" />
+
     <!-- The app works fine without a microphone; it just hides the mic
          button, so a device lacking one must still be able to install. -->
     <uses-feature
