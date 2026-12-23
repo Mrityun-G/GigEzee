@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { SubHeader } from '../components/SubHeader';
 import { DeleteAccountDialog } from '../components/DeleteAccountDialog';
+import { placeName } from '../lib/geo';
 
 export const SettingsScreen = () => {
   const {
@@ -10,6 +11,8 @@ export const SettingsScreen = () => {
     language,
     setLanguage,
     location,
+    userCoords,
+    locationStatus,
     navigateTo,
     showToast
   } = useApp();
@@ -79,8 +82,8 @@ export const SettingsScreen = () => {
             className="w-full flex items-center justify-between gap-3"
           >
             <div className="min-w-0 text-left">
-              <p className="text-sm font-bold text-[#0b1c30]">Default Location</p>
-              <p className="text-[11px] text-slate-500 mt-0.5 truncate">{location} • Tap to change on Home</p>
+              <p className="text-sm font-bold text-[#0b1c30]">Your location</p>
+              <p className="text-[11px] text-slate-500 mt-0.5 truncate">{placeName({ location, userCoords, locationStatus })} • Tap to change on Home</p>
             </div>
             <span className="material-symbols-outlined text-[18px] text-slate-300 shrink-0">chevron_right</span>
           </button>

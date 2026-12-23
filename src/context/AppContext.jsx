@@ -47,7 +47,8 @@ import { CLOSED_BOOKING_STATUSES, isClosedBooking, wasJobCancelled } from '../li
 import { authorizedFetch, authorizedFetchOrNull } from '../lib/authorizedFetch';
 import { PORTAL } from '../lib/portal';
 import { chooseGoogleAccount, forgetGoogleAccount, isAndroidApp } from '../lib/nativeGoogle';
-import { detectPlaceName, locationBlockedMessage } from '../lib/geo';
+import { locationBlockedMessage } from '../lib/geo';
+import { useCustomerLocation } from '../lib/useCustomerLocation';
 import { EVENTS, startAnalytics, track, trackScreen } from '../lib/analytics';
 import { setErrorScreen, startErrorTracking } from '../lib/errorTracking';
 
@@ -433,13 +434,16 @@ export const AppProvider = ({ children }) => {
     document.documentElement.lang = language;
   }, [language]);
 
-  // Detected from GPS (or picked) in the Header; empty until then
-  const [location, setLocation] =
-    useState('');
-
-  // { lat, lng } of the member, used for distances to helpers
-  const [userCoords, setUserCoords] =
-    useState(null);
+  // Where the customer is, read from their device
+  const {
+    location,
+    setLocation,
+    userCoords,
+    locationStatus,
+    detectLocation,
+    pickLocation,
+    placeForBooking
+  } = useCustomerLocation(role === 'member');
 
   const [isLocationModalOpen, setIsLocationModalOpen] =
     useState(false);
@@ -2585,25 +2589,6 @@ const requestsRef = ref(db, requestPath);
   };
 
 
-  // Where the device is, as an area name, for the onboarding step and
-  // anywhere else that wants it without the picker UI.
-  const detectLocation = async () => {
-    const place = await detectPlaceName();
-
-    if (!place) return null;
-
-    if (place.coords) {
-      setUserCoords(place.coords);
-    }
-
-    if (place.label) {
-      setLocation(place.label);
-    }
-
-    return place.label || null;
-  };
-
-
   const enterRole = (targetRole) => {
     setRole(targetRole);
 
@@ -3748,21 +3733,23 @@ const handleConfirmBooking = async () => {
   }
 
   // Where the job is decides which partners hear about it. For someone
-  // else that is the address typed for them; otherwise the place picked in
-  // the header, or failing that wherever this phone is.
+  // else that is the address typed for them; otherwise wherever this phone
+  // is, unless they picked another area.
+  const ownPlace = bookedFor ? null : await placeForBooking();
+
   const visitArea = bookedFor
     ? bookFor.address.trim()
-    : location || 'Nearby';
+    : ownPlace?.label || 'Nearby';
 
   const visitCoords = bookedFor
     ? await geocodeAddress(visitArea, userCoords)
-    : userCoords || (await detectPlaceName())?.coords;
+    : ownPlace?.coords;
 
   if (!visitCoords) {
     showToast(
       bookedFor
         ? "We couldn't find that address on the map. Please add the area and city."
-        : 'Please set your location at the top of the Home screen, so we can find partners near you.',
+        : "We couldn't find your location. Turn it on, or search for your area.",
       5000
     );
     return;
@@ -4853,7 +4840,8 @@ return (
       location,
       setLocation,
       userCoords,
-      setUserCoords,
+      locationStatus,
+      pickLocation,
 
       isLocationModalOpen,
       setIsLocationModalOpen,

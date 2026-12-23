@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
+import { BookingPlace } from '../components/BookingPlace';
 import { DEFAULT_TIME_SLOTS, getSlotStart } from '../lib/schedule';
 import { durationLabel } from '../lib/jobs';
 import { serviceCardImage } from '../lib/serviceImages';
@@ -29,7 +30,8 @@ export const BookingScreen = () => {
     gstin,
     handleConfirmBooking,
     navigateTo,
-    location,
+    userCoords,
+    locationStatus,
     bookFor,
     setBookFor,
     careHours,
@@ -60,13 +62,12 @@ export const BookingScreen = () => {
   const updateBookFor = changes =>
     setBookFor(previous => ({ ...previous, ...changes }));
 
-  const chooseRelation = relation =>
-    updateBookFor({
-      relation,
-      // Start from the area picked in the header; usually edited to the
-      // home address when the member is booking from work
-      address: bookFor.address || (relation === 'SELF' ? '' : location || '')
-    });
+  // For the member the place comes from their phone. For anyone else only
+  // the member knows it, so the address starts empty for them to fill in.
+  const chooseRelation = relation => updateBookFor({ relation });
+
+  const isPlaceMissing =
+    !isForSomeoneElse && !userCoords && locationStatus !== 'finding';
 
   const bookForError = bookForProblem(bookFor);
 
@@ -206,9 +207,6 @@ export const BookingScreen = () => {
 
             <div className="flex flex-col min-w-0">
               <span className="text-sm font-bold text-[#0b1c30] truncate">Book a job</span>
-              {location && (
-                <span className="text-[11px] text-[#5a4136] truncate">{location}</span>
-              )}
             </div>
           </div>
 
@@ -307,6 +305,8 @@ export const BookingScreen = () => {
                 );
               })}
             </div>
+
+            {!isForSomeoneElse && <BookingPlace />}
 
             {isForSomeoneElse && (
               <div className="flex flex-col gap-2">
@@ -694,7 +694,8 @@ export const BookingScreen = () => {
     sending ||
     !selectedDateEntry ||
     !isSelectedTimeAvailable ||
-    Boolean(bookForError)
+    Boolean(bookForError) ||
+    isPlaceMissing
   }
   className="flex-1 py-3.5 px-4 rounded-full bg-[#ff6a00] hover:bg-[#a14000] disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-sm font-bold shadow-lg shadow-[#ff6a00]/30 active:scale-98 transition-all flex items-center justify-center gap-1.5"
   type="button"
