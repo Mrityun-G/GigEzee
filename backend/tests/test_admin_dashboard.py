@@ -547,7 +547,10 @@ r = client.get(f"/admin/bookings?partner_id={SITA}")
 check("filter: one partner's bookings", [b["id"] for b in r.json()["items"]] == [str(B5)], r.json()["items"])
 day = (now - timedelta(days=2)).strftime("%Y-%m-%d")
 r = client.get(f"/admin/bookings?from={day}&to={day}")
-check("filter: by date", [b["id"] for b in r.json()["items"]] == [str(B1)], r.json()["items"])
+# B2 is 32 hours old, so before 08:00 UTC it falls on the same day as B1
+b2_day = (now - timedelta(days=1, hours=8)).strftime("%Y-%m-%d")
+on_day = [str(B2), str(B1)] if b2_day == day else [str(B1)]
+check("filter: by date", [b["id"] for b in r.json()["items"]] == on_day, r.json()["items"])
 r = client.get("/admin/bookings?from=not-a-date")
 check("a bad date is refused (422)", r.status_code == 422, r.status_code)
 
