@@ -37,6 +37,7 @@ from app.models.review import Review
 from app.models.service import Service
 from app.models.staff import StaffMember, UserSignIn
 from app.models.user import User
+from app.phone_numbers import users_without_phone
 from app.presence import is_present, presence_cutoff
 from app.routers.partner import ALLOWED_SERVICE_RADII_KM
 from app.sign_ins import (
@@ -98,6 +99,7 @@ def list_users(
     role: Optional[Literal["MEMBER", "PARTNER"]] = None,
     provider: Optional[str] = None,
     verified: Optional[bool] = None,
+    missing_phone: bool = False,
     include_deleted: bool = False,
     sort: Literal["newest", "oldest", "name", "last_sign_in"] = "newest",
     pages: tuple = Depends(paging),
@@ -124,6 +126,9 @@ def list_users(
 
     if verified is not None:
         query = query.filter(User.email_verified.is_(verified))
+
+    if missing_phone:
+        query = query.filter(User.id.in_([person.id for person in users_without_phone(db)]))
 
     search = text_search(q, User.name, User.email, User.phone, User.firebase_uid)
 

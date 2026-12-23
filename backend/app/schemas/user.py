@@ -3,6 +3,8 @@ from typing import Optional
 from uuid import UUID
 from datetime import datetime
 
+from app.phone_numbers import mobile_digits
+
 # The only accounts the apps create. Staff access is never a user role: it
 # comes from GIGEZEE_ADMIN_EMAILS and the admin_staff table (app/authz.py).
 SIGN_UP_ROLES = ("MEMBER", "PARTNER")
@@ -28,6 +30,13 @@ class UserCreate(BaseModel):
         # Sign-in sends the Google display name; a very long one is cut
         # short rather than refusing the sign-in
         return (value or "").strip()[:100] or "GigEzee User"
+
+    @field_validator("phone")
+    @classmethod
+    def usable_phone(cls, value: Optional[str]) -> Optional[str]:
+        # Google sign-in sends none, and a bad one must not stop somebody
+        # signing in: the app asks for the number before it opens
+        return mobile_digits(value)
 
     @field_validator("role")
     @classmethod

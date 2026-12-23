@@ -20,13 +20,15 @@ const Accounts = () => {
   const toast = useToast();
   const [refreshing, setRefreshing] = useState(false);
   const [filters, setFilter] = usePagedFilters({
-    q: '', role: route.query.role || '', provider: route.query.provider || '', verified: '', sort: 'newest',
+    q: '', role: route.query.role || '', provider: route.query.provider || '', verified: '',
+    missing_phone: route.query.missing_phone === 'true', sort: 'newest',
     include_deleted: false, page_size: 25
   });
   const q = useDebounced(filters.q);
 
   const resource = useResource('/admin/users', {
-    q, role: filters.role, provider: filters.provider, verified: filters.verified, sort: filters.sort,
+    q, role: filters.role, provider: filters.provider, verified: filters.verified,
+    missing_phone: filters.missing_phone || undefined, sort: filters.sort,
     include_deleted: filters.include_deleted || undefined, page: filters.page, page_size: filters.page_size
   });
 
@@ -68,6 +70,10 @@ const Accounts = () => {
         <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
           <input type="checkbox" checked={filters.include_deleted} onChange={(event) => setFilter('include_deleted', event.target.checked)} />
           Show deleted accounts
+        </label>
+        <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
+          <input type="checkbox" checked={filters.missing_phone} onChange={(event) => setFilter('missing_phone', event.target.checked)} />
+          No phone number
         </label>
       </FilterRow>
 

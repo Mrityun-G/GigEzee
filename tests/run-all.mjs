@@ -38,7 +38,8 @@ const steps = [
   ['14. Security regression tests', python, ['-W', 'ignore', 'tests/test_security_regressions.py'], join(root, 'backend')],
   ['15. Security hardening tests', python, ['-W', 'ignore', 'tests/test_hardening.py'], join(root, 'backend')],
   ['15. Job photo link tests', process.execPath, ['tests/photoLinks.test.mjs'], root],
-  ['16. Arrival and cancelled job tests', process.execPath, ['tests/orderStatus.test.mjs'], root]
+  ['16. Arrival and cancelled job tests', process.execPath, ['tests/orderStatus.test.mjs'], root],
+  ['17. Compulsory phone number tests', process.execPath, ['tests/phoneRequired.test.mjs'], root]
 ];
 
 // The server tests build their own throwaway database, but a few settings

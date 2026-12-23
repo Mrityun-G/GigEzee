@@ -9,12 +9,12 @@ from datetime import datetime, timedelta
 from typing import Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import Session, aliased, defer
 
-from app import audit
+from app import audit, messaging
 from app.admin_common import (
     STEP_LABELS, as_uuid, iso, money, number, page_of, paginate, paging, parse_day,
     partner_brief, pincode_of, text_search, user_brief,
@@ -35,6 +35,7 @@ from app.models.photo import Photo
 from app.models.review import Review
 from app.models.service import Service
 from app.models.user import User
+from app.phone_numbers import users_without_phone
 from app.presence import is_present, presence_cutoff
 from app.routers.payment import calculate_split
 from app.routers.service import haversine_km
@@ -1116,3 +1117,96 @@ def send_notification(
     db.commit()
 
     return {"sent": len(recipients)}
+
+
+# ---------------------------------------------------------
+# Reminding people who have no phone number
+# ---------------------------------------------------------
+
+PHONE_REMINDER_TITLE = "Please add your phone number"
+PHONE_REMINDER_TEXT = (
+    "A mobile number is now needed on every GigEzee account, so the other "
+    "person on a booking can reach you. Add it in Edit Profile."
+)
+
+
+@router.get("/notifications/missing-phone")
+def missing_phone_summary(
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """How many customers and partners have no usable mobile number."""
+    people = users_without_phone(db)
+    partners = sum(1 for person in people if person.role == "PARTNER")
+
+    return {
+        "customers": len(people) - partners,
+        "partners": partners,
+        "notifications_off": sum(1 for person in people if not person.notifications_enabled),
+        "email_on": messaging.email_on(),
+    }
+
+
+def email_phone_reminders(bind, people: list) -> None:
+    """Runs after the response: the mail server takes about a second each."""
+    with Session(bind=bind) as db:
+        for user_id, email in people:
+            messaging.send_email(db, "phone_needed", email, {}, user_id=user_id)
+            db.commit()
+
+
+@router.post("/notifications/missing-phone")
+def remind_missing_phone(
+    background: BackgroundTasks,
+    admin: User = Depends(require_permission("notify")),
+    db: Session = Depends(get_db),
+):
+    """
+    Ask everyone without a mobile number to add one: in their bell list, and
+    by email when email is on. Users who turned notifications off are skipped.
+    """
+    people = [person for person in users_without_phone(db) if person.notifications_enabled]
+
+    if not people:
+        raise HTTPException(
+            status_code=409,
+            detail="Nobody to remind: everyone has a phone number, or has turned notifications off.",
+        )
+
+    if len(people) > MAX_BROADCAST:
+        raise HTTPException(
+            status_code=409,
+            detail=f"That's more than {MAX_BROADCAST} people. Contact the developer to send in batches.",
+        )
+
+    now = datetime.utcnow()
+
+    db.add_all([
+        Notification(
+            user_id=person.id,
+            target="partner" if person.role == "PARTNER" else "member",
+            title=PHONE_REMINDER_TITLE,
+            description=PHONE_REMINDER_TEXT,
+            screen="editProfile",
+            tab="profile",
+            created_at=now,
+        )
+        for person in people
+    ])
+
+    emailing = messaging.email_on()
+
+    audit.record(
+        db, admin, "notification.send", "audience", "missing_phone",
+        f"Asked {len(people)} {'person' if len(people) == 1 else 'people'} to add a phone number",
+        {"audience": "missing_phone", "title": PHONE_REMINDER_TITLE,
+         "recipients": len(people), "emailed": emailing},
+    )
+    db.commit()
+
+    if emailing:
+        background.add_task(
+            email_phone_reminders, db.get_bind(), [(person.id, person.email) for person in people]
+        )
+
+    return {"sent": len(people), "emailing": emailing}

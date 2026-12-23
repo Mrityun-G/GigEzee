@@ -100,7 +100,7 @@ export const OnboardingScreen = () => {
       }
 
       // A reachable number is the one thing the other side of a booking
-      // genuinely needs, so it is saved even if everything else is skipped
+      // genuinely needs, so these steps can't be finished without it
       if (isValidPhone(phone) && phone !== profile?.phone) {
         const save = isPartner ? updatePartnerProfile : updateUserProfile;
         await save({
@@ -349,11 +349,16 @@ export const OnboardingScreen = () => {
 
   const isLast = step === steps.length - 1;
 
-  // Nothing on these steps is required: a wrong number is worse than a
-  // missing one, so the contact step blocks only while it is invalid.
-  const blocked = step === 1 && Boolean(phone) && Boolean(phoneError);
+  // The phone number is the one thing here that is required
+  const blocked = step === 1 && !isValidPhone(phone);
 
   const skip = () => {
+    if (!isValidPhone(profile?.phone)) {
+      setStep(1);
+      showToast('Please add your mobile number first.');
+      return;
+    }
+
     completeOnboarding();
     navigateTo(isPartner ? 'partner' : 'home', 'home');
   };

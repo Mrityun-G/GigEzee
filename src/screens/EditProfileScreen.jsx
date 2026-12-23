@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { SubHeader } from '../components/SubHeader';
 import { authorizedFetch } from '../lib/authorizedFetch';
+import { phoneProblem } from '../lib/validators';
 
 export const EditProfileScreen = () => {
   const {
@@ -28,6 +29,8 @@ export const EditProfileScreen = () => {
   const [name, setName] = useState(profile.name || '');
   const [email, setEmail] = useState(profile.email || '');
   const [phone, setPhone] = useState(profile.phone || '');
+
+  const phoneError = phoneProblem(phone);
 
   const [selectedPhoto, setSelectedPhoto] = useState(null);
   const [photoPreview, setPhotoPreview] = useState(
@@ -133,10 +136,14 @@ export const EditProfileScreen = () => {
   const handleSave = async () => {
     if (
       !name.trim() ||
-      !email.trim() ||
-      !phone.trim()
+      !email.trim()
     ) {
       showToast('Please fill all fields');
+      return;
+    }
+
+    if (phoneError) {
+      showToast(phoneError);
       return;
     }
 
@@ -272,8 +279,18 @@ export const EditProfileScreen = () => {
               onChange={(e) =>
                 setPhone(e.target.value)
               }
-              className="mt-1 w-full rounded-xl border border-slate-200 bg-[#f8f9ff] p-2.5 text-sm text-[#0b1c30] focus:outline-none focus:ring-2 focus:ring-[#ff6a00]/40"
+              required
+              aria-invalid={Boolean(phoneError)}
+              className={`mt-1 w-full rounded-xl border bg-[#f8f9ff] p-2.5 text-sm text-[#0b1c30] focus:outline-none focus:ring-2 focus:ring-[#ff6a00]/40 ${
+                phoneError ? 'border-red-300' : 'border-slate-200'
+              }`}
             />
+
+            {phoneError && (
+              <span className="mt-1 block text-[10px] font-semibold text-red-500">
+                {phoneError}
+              </span>
+            )}
           </label>
 
         </div>
