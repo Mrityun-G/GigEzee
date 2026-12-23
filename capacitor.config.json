@@ -1,5 +1,11 @@
 {
   "appId": "in.gigezee.app",
   "appName": "GigEzee",
-  "webDir": "dist"
+  "webDir": "dist",
+  "plugins": {
+    "FirebaseAuthentication": {
+      "skipNativeAuth": true,
+      "providers": ["google.com"]
+    }
+  }
 }
