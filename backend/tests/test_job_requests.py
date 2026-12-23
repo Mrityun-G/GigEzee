@@ -34,8 +34,9 @@ from fastapi.testclient import TestClient
 
 import app.app_config as app_config
 import app.models  # noqa: F401  (every table)
-from app import job_requests
+from app import admin_sessions, authz, job_requests, messaging
 from app.auth import current_firebase_uid
+from app.models.staff import AdminAuditLog
 from app.database import Base, get_db
 from app.models.booking import Booking
 from app.models.booking_detail import BookingDetail, BookingRecipient
@@ -45,7 +46,9 @@ from app.models.partner import Partner
 from app.models.partner_service import PartnerService
 from app.models.service import Service
 from app.models.user import User
-from app.routers import booking_sync as sync_r, job_requests as requests_r, user as user_r
+from app.routers import (
+    admin_job_requests as staff_r, booking_sync as sync_r, job_requests as requests_r, me as me_r, user as user_r,
+)
 
 PG_URL = os.getenv("GIGEZEE_TEST_DATABASE_URL")
 
@@ -109,7 +112,7 @@ job_requests.publish = fake_publish
 requests_r.live_orders_available = lambda: True
 
 api = FastAPI()
-for router in (requests_r.router, sync_r.router, user_r.router):
+for router in (requests_r.router, sync_r.router, user_r.router, staff_r.router, me_r.router):
     api.include_router(router)
 
 
@@ -348,8 +351,11 @@ check("one partner saying no keeps it open for the rest",
       r.status_code == 200 and row(fourth).status == "OPEN" and offer(near, fourth)["status"] == "DECLINED"
       and offer(mid, fourth)["status"] == "PENDING" and LIVE["orders"][fourth]["bookingStatus"] == "PENDING", r.text)
 r = post("mid", f"/job-requests/{fourth}/decline")
-check("when all have said no the customer is told at once",
-      row(fourth).status == "DECLINED" and LIVE["orders"][fourth]["bookingStatus"] == "DECLINED", r.text)
+check("when all have said no it goes to GigEzee staff at once, and the customer keeps waiting",
+      row(fourth).status == "ARRANGING" and LIVE["orders"][fourth]["bookingStatus"] == "PENDING"
+      and LIVE["orders"][fourth]["arranging"] is True, r.text)
+post("customer", f"/job-requests/{fourth}/cancel")
+check("...and can still cancel", row(fourth).status == "WITHDRAWN" and row(fourth).live_order is None)
 
 fifth = ask()
 r = post("customer", f"/job-requests/{fifth}/expire")
@@ -362,20 +368,30 @@ db.get(JobRequest, fifth).expires_at = datetime.utcnow() - timedelta(minutes=2)
 db.commit()
 r = post("near", f"/job-requests/{fifth}/accept")
 check("too late to accept", r.status_code == 409 and "expired" in r.text, r.text)
-check("...and it is closed for everybody", LIVE["orders"][fifth]["bookingStatus"] == "EXPIRED"
+check("...and staff have it instead", row(fifth).status == "ARRANGING" and LIVE["orders"][fifth]["arranging"] is True
       and offer(mid, fifth)["status"] == "EXPIRED")
+r = post("near", f"/job-requests/{fifth}/accept")
+check("...so a partner can't take it by themselves any more", r.status_code == 409, r.text)
+post("customer", f"/job-requests/{fifth}/cancel")
 
 sixth = ask()
 db.get(JobRequest, sixth).expires_at = datetime.utcnow() - timedelta(minutes=2)
 db.commit()
 sweep = TestSession()
-check("the server closes one whose customer left", job_requests.close_overdue(sweep) == 1 and row(sixth).status == "EXPIRED")
+check("the server hands over one whose customer left",
+      job_requests.close_overdue(sweep) == 1 and row(sixth).status == "ARRANGING")
+check("...and leaves it with staff until well after the visit time",
+      job_requests.close_overdue(sweep) == 0 and row(sixth).expires_at == TEN + timedelta(hours=2), row(sixth).expires_at)
+db.get(JobRequest, sixth).expires_at = datetime.utcnow() - timedelta(minutes=2)
+db.commit()
+check("...then ends it and tells the customer",
+      job_requests.close_overdue(sweep) == 1 and row(sixth).status == "EXPIRED"
+      and LIVE["orders"][sixth]["bookingStatus"] == "EXPIRED"
+      and db.query(Notification).filter(Notification.title == "No partner available").count() == 1)
 sweep.close()
 
 print("\n--- requests that are refused ---")
 clear_history()
-r = post("customer", "/job-requests", body(service=PAINTING, total=920.0, latitude=10.0))
-check("no partner within 5 km", r.status_code == 409 and "No partner near you" in r.text, r.text)
 r = post("customer", "/job-requests", body(total=100.0))
 check("a changed or tampered price is refused", r.status_code == 409 and "price" in r.text, r.text)
 r = post("no-phone", "/job-requests", body())
@@ -450,6 +466,108 @@ check("accepting fails as a whole: no booking, still open",
 LIVE_DOWN = False
 r = post("near", f"/job-requests/{twelfth}/accept")
 check("...and works on the next tap", r.status_code == 200 and len(bookings(twelfth)) == 1, r.text)
+
+print("\n--- nobody nearby: GigEzee staff link a partner farther away ---")
+clear_history()
+authz.ADMIN_EMAILS = {"boss@example.com"}
+admin_sessions.REQUIRED = False
+boss = add_user("boss", "Boss")
+boss.email_verified = True
+viewer = add_user("viewer", "Viewer")
+wood = Service(id=uuid.uuid4(), title="Carpentry", description="Doors", category="Carpentry", price=400.0,
+               duration_minutes=60, is_active=True)
+db.add(wood)
+db.flush()
+WOOD = wood.id
+hari = add_partner("hari", 7.0, services=(WOOD,), service_radius_km=5)
+away = add_partner("away", 6.0, services=(WOOD,), is_online=False)
+busy = add_partner("busy", 6.5, services=(WOOD,))
+gone = add_partner("gone", 6.2, services=(WOOD,), deactivated_at=datetime.utcnow())
+db.add(Booking(id=uuid.uuid4(), user_id=viewer.id, partner_id=busy, service_id=WOOD, status="ACCEPTED",
+               booking_time=TEN, total_amount=1))
+db.commit()
+
+ALERTS = []
+messaging.email_on = messaging.sms_on = lambda: True
+messaging.email_sender = lambda to, subject, text: ALERTS.append((to, text))
+messaging.sms_sender = lambda to, text: ALERTS.append((to, text)) or "SM1"
+
+
+def staff_get(path, uid="boss"):
+    return client.get(f"/admin/job-requests{path}", headers={"x-uid": uid})
+
+
+r = post("customer", "/job-requests", body(service=WOOD, total=420.0))
+job = r.json()["order"]["orderId"]
+check("a request with nobody within 5 km is kept, not refused",
+      r.status_code == 200 and r.json()["partners_notified"] == 0 and r.json()["order"]["arranging"] is True
+      and row(job).status == "ARRANGING", r.text)
+check("the admin is alerted by email and SMS, without the customer's details",
+      {to for to, _ in ALERTS} == {"boss@example.com", "+919876543210"} and "Carpentry" in ALERTS[0][1]
+      and "Asha" not in ALERTS[0][1], ALERTS)
+r = client.get("/me/open-booking", headers={"x-uid": "customer"})
+check("the customer finds it again on another phone", r.json()["firebase_order_id"] == job, r.text)
+r = post("customer", f"/job-requests/{job}/expire")
+check("the countdown doesn't end it", r.json()["status"] == "ARRANGING", r.text)
+check("customers can't open the staff list", staff_get("", "customer").status_code == 403)
+r = staff_get("")
+check("staff see who is waiting", [i["id"] for i in r.json()["items"]] == [job]
+      and r.json()["items"][0]["customer"]["name"] == "Asha Kumar", r.text)
+r = staff_get(f"/{job}")
+people = r.json()["partners"]
+check("...and who is free: online first, busy and deactivated left out",
+      [p["id"] for p in people] == [str(hari), str(away)], people)
+check("...with the distance and phone number", people[0]["distance_km"] == 7.0 and people[0]["phone"] == "9000000001")
+r = post("customer", f"/admin/job-requests/{job}/assign", {"partner_id": str(hari)})
+check("a customer can't link anyone", r.status_code == 403, r.text)
+r = post("boss", f"/admin/job-requests/{job}/assign", {"partner_id": str(busy)})
+check("a busy partner can't be linked", r.status_code == 409 and "isn't free" in r.text, r.text)
+r = post("boss", f"/admin/job-requests/{job}/assign", {"partner_id": str(painter)})
+check("nor one who doesn't offer the job", r.status_code == 409, r.text)
+LIVE_DOWN = True
+r = post("boss", f"/admin/job-requests/{job}/assign", {"partner_id": str(hari)})
+check("a failure changes nothing", r.status_code == 503 and bookings(job) == [] and row(job).status == "ARRANGING"
+      and db.query(AdminAuditLog).count() == 0, r.text)
+LIVE_DOWN = False
+ALERTS.clear()
+r = post("boss", f"/admin/job-requests/{job}/assign", {"partner_id": str(hari)})
+made = bookings(job)
+check("linking makes an accepted booking at the agreed price",
+      r.status_code == 200 and len(made) == 1 and made[0].partner_id == hari and made[0].status == "ACCEPTED"
+      and made[0].total_amount == 420, r.text)
+order, card = LIVE["orders"][job], offer(hari, job)
+check("the customer sees the partner", order["helperName"] == "Hari Partner" and order["bookingStatus"] == "ACCEPTED"
+      and order["arranging"] is False and order["arrangedByStaff"] is True, order)
+check("the partner gets the job without having to accept",
+      card["status"] == "ACCEPTED" and card["arrangedByStaff"] is True and card["distance"] == "7.0 km", card)
+titles = {n.title for n in db.query(Notification)}
+check("both are told, in the app and by SMS",
+      {"We found you a partner", "GigEzee arranged a job for you"} <= titles and len(ALERTS) == 2, ALERTS)
+check("it is in the audit log", db.query(AdminAuditLog).filter(AdminAuditLog.action == "job_request.assign").count() == 1)
+r = post("boss", f"/admin/job-requests/{job}/assign", {"partner_id": str(away)})
+check("a second admin can't link somebody else", r.status_code == 409 and "already has a partner" in r.text, r.text)
+check("nobody is left waiting", staff_get("").json()["items"] == [])
+
+clear_history()
+job = ask(service=WOOD, total=420.0, booked_for=child)
+check("a job for a child lists only police-verified partners", staff_get(f"/{job}").json()["partners"] == [])
+r = post("boss", f"/admin/job-requests/{job}/close", {"note": "Nobody free"})
+check("staff can close it when nobody can go",
+      r.json()["status"] == "EXPIRED" and LIVE["orders"][job]["bookingStatus"] == "EXPIRED"
+      and row(job).live_order is None, r.text)
+
+clear_history()
+job = ask()
+post("near", f"/job-requests/{job}/decline")
+ALERTS.clear()
+post("mid", f"/job-requests/{job}/decline")
+post("mid", f"/job-requests/{job}/decline")
+check("staff are alerted once when everyone nearby said no", len(ALERTS) == 2, ALERTS)
+people = {p["id"]: p for p in staff_get(f"/{job}").json()["partners"]}
+check("...and see who said no", people[str(near)]["answer"] == "DECLINED" and people[str(far)]["answer"] is None, people)
+r = post("boss", f"/admin/job-requests/{job}/assign", {"partner_id": str(near)})
+check("one who said no can still be linked after a call",
+      r.status_code == 200 and offer(near, job)["status"] == "ACCEPTED" and len(bookings(job)) == 1, r.text)
 
 if PG_URL:
     print("\n--- a real race on Postgres ---")

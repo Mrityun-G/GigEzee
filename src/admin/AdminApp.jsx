@@ -14,6 +14,7 @@ import { InspectContext, NavigateContext, RouteContext, StaffContext } from './c
 import { GROUPS, SECTIONS, sectionById } from './sections';
 import { Inspector, inspectorTitle } from './inspectors';
 import { useDebounced } from './hooks';
+import { useWaitingRequests } from './useWaitingRequests';
 import { bookingStatus, rupees } from './format';
 import { CodeForm, SetupPanel } from './mfa';
 
@@ -371,7 +372,7 @@ const GlobalSearch = ({ inspect }) => {
 // The dashboard
 // ---------------------------------------------------------------------------
 
-const Sidebar = ({ current, onNavigate, onClose, can }) => (
+const Sidebar = ({ current, onNavigate, onClose, can, waiting }) => (
   <nav aria-label="Sections" className="flex flex-col h-full">
     <div className="flex items-center gap-2.5 px-4 h-16 shrink-0">
       <img src="/logo.svg" alt="" width="32" height="32" className="w-8 h-8 rounded-[10px]" />
@@ -416,6 +417,11 @@ const Sidebar = ({ current, onNavigate, onClose, can }) => (
                       <span className={cx('text-[10px] font-bold w-5 tabular', active ? 'text-[#f5c542]' : 'text-white/40')}>{item.number}</span>
                       <Icon size={16} aria-hidden="true" className={active ? 'text-[#f5c542]' : 'text-white/60 group-hover:text-white'} />
                       <span className="truncate">{item.title}</span>
+                      {item.id === 'requests' && waiting > 0 && (
+                        <span className="ml-auto shrink-0 min-w-5 text-center rounded-full bg-[#d03b3b] px-1.5 py-0.5 text-[11px] font-bold leading-none text-white" aria-label={`${waiting} waiting`}>
+                          {waiting}
+                        </span>
+                      )}
                     </a>
                   </li>
                 );
@@ -458,6 +464,8 @@ const Dashboard = ({ profile, onSignOut }) => {
     if (type && id) inspect(type, id);
   }, [route.query.open, inspect]);
 
+  const waiting = useWaitingRequests(navigate);
+
   const staff = useMemo(() => ({
     profile,
     can: (permission) => profile.permissions.includes(permission),
@@ -475,14 +483,14 @@ const Dashboard = ({ profile, onSignOut }) => {
           <RouteContext.Provider value={route}>
             <div className="min-h-screen lg:pl-[264px]">
               <aside className="hidden lg:block fixed inset-y-0 left-0 w-[264px] bg-[#0b1c30] no-print">
-                <Sidebar current={current.id} can={staff.can} />
+                <Sidebar current={current.id} can={staff.can} waiting={waiting} />
               </aside>
 
               {menuOpen && (
                 <div className="fixed inset-0 z-40 lg:hidden no-print">
                   <div className="absolute inset-0 bg-slate-900/40" onClick={() => setMenuOpen(false)} aria-hidden="true" />
                   <aside className="absolute inset-y-0 left-0 w-[280px] bg-[#0b1c30] admin-fade">
-                    <Sidebar current={current.id} can={staff.can} onNavigate={() => setMenuOpen(false)} onClose={() => setMenuOpen(false)} />
+                    <Sidebar current={current.id} can={staff.can} waiting={waiting} onNavigate={() => setMenuOpen(false)} onClose={() => setMenuOpen(false)} />
                   </aside>
                 </div>
               )}

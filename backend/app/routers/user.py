@@ -431,10 +431,10 @@ def delete_my_account(
         if partner else None
     )
 
-    # Partners nearby are looking at it right now
+    # Partners nearby, or GigEzee staff, are looking at it right now
     waiting = db.query(JobRequest.order_id).filter(
         JobRequest.user_id == caller.id,
-        JobRequest.status == "OPEN",
+        JobRequest.status.in_(("OPEN", "ARRANGING")),
         JobRequest.expires_at > datetime.utcnow()
     ).first()
 

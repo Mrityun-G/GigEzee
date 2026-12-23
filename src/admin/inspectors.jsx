@@ -23,7 +23,8 @@ const TITLES = {
   partner: 'Partner',
   booking: 'Booking',
   diagnosis: 'AI diagnosis',
-  emergency: 'Emergency request'
+  emergency: 'Emergency request',
+  jobRequest: 'Find a partner'
 };
 
 export const inspectorTitle = (type) => TITLES[type] || 'Details';
@@ -1096,11 +1097,129 @@ const EmergencyInspector = ({ id }) => {
   );
 };
 
+// ---------------------------------------------------------------------------
+// A request no partner nearby took
+// ---------------------------------------------------------------------------
+
+const ANSWERS = {
+  DECLINED: <Badge tone="serious">Said no</Badge>,
+  NO_ANSWER: <Badge tone="warning">Didn&apos;t answer</Badge>
+};
+
+const JobRequestInspector = ({ id }) => {
+  const [done, setDone] = useState('');
+  const resource = useResource(`/admin/job-requests/${id}`, undefined, { enabled: !done });
+  const { can } = useStaff();
+  const inspect = useInspect();
+  const { act, ask } = useAct(resource.reload);
+
+  const link = async (data, partner) => {
+    const ok = await ask({
+      title: `Link ${partner.name} to ${data.customer?.name || 'the customer'}?`,
+      message: `${partner.phone ? `Call ${partner.name} on ${partner.phone} first to check they can go.` : `Check with ${partner.name} first that they can go.`} It becomes an accepted booking straight away, and both of them are told.`,
+      confirmLabel: 'Link them'
+    });
+
+    if (ok && await act(`/admin/job-requests/${id}/assign`, { partner_id: partner.id }, `${partner.name} is linked to ${data.customer?.name || 'the customer'}.`)) {
+      setDone(`${partner.name} is linked to ${data.customer?.name || 'the customer'}. The booking is now in Bookings.`);
+    }
+  };
+
+  const giveUp = async () => {
+    const answer = await ask({
+      title: 'Close without a partner?',
+      message: 'The customer is told that nobody could be found for this time.',
+      confirmLabel: 'Close request',
+      input: { label: 'Note for the audit log (optional)', multiline: true }
+    });
+
+    if (answer && await act(`/admin/job-requests/${id}/close`, { note: answer.text || null }, 'Request closed.')) {
+      setDone('This request is closed, and the customer has been told.');
+    }
+  };
+
+  if (done) return <EmptyState title={done} />;
+
+  return (
+    <Shell resource={resource}>
+      {(data) => (
+        <>
+          <Head
+            name={data.service}
+            lines={[`Wanted for ${dateTime(data.scheduled_at)}`, data.address]}
+            badges={<Badge tone="critical">Needs a partner</Badge>}
+          >
+            {can('bookings') && (
+              <div className="flex flex-wrap gap-2 mt-3">
+                <Button size="sm" onClick={giveUp}>Close without a partner</Button>
+              </div>
+            )}
+          </Head>
+
+          <Card title="Details">
+            <KeyValue items={[
+              ['Customer', data.customer ? <LinkButton onClick={() => inspect('user', data.customer.id)}>{data.customer.name}</LinkButton> : '—'],
+              ['Customer phone', data.customer?.phone || '—'],
+              ...(data.booked_for ? [['Booked for', [data.booked_for.name, data.booked_for.phone].filter(Boolean).join(' · ')]] : []),
+              ['Takes about', `${data.duration_minutes} min`],
+              ['Bill', rupees(data.total_amount)],
+              ['Asked', dateTime(data.created_at)],
+              ['Closes by itself', dateTime(data.closes_at)]
+            ]} />
+          </Card>
+
+          <Card title="Partners who are free" subtitle="They offer this job and have nothing else at that time. Online ones first, then the nearest." className="mt-4">
+            <DataTable
+              rows={data.partners}
+              columns={[
+                {
+                  key: 'name', header: 'Partner', render: (row) => (
+                    <div>
+                      <LinkButton onClick={() => inspect('partner', row.id)}>{row.name}</LinkButton>
+                      <p className="text-xs text-slate-500">{row.phone || 'No phone number'}</p>
+                    </div>
+                  )
+                },
+                {
+                  key: 'distance', header: 'Distance', align: 'right', render: (row) => (
+                    <div className="whitespace-nowrap">
+                      <p className="font-semibold">{row.distance_km != null ? `${row.distance_km} km` : 'Unknown'}</p>
+                      <p className="text-xs text-slate-500">{`travels ${row.travels_km} km`}</p>
+                    </div>
+                  )
+                },
+                {
+                  key: 'online', header: 'Now', render: (row) => (
+                    <div className="flex flex-col items-start gap-1">
+                      {row.present ? <Badge tone="good">Online</Badge> : <Badge tone="neutral">Offline</Badge>}
+                      {ANSWERS[row.answer]}
+                    </div>
+                  )
+                },
+                {
+                  key: 'link', header: '', align: 'right', render: (row) => (can('bookings')
+                    ? <Button size="sm" variant="primary" onClick={() => link(data, row)}>Link</Button> : null)
+                }
+              ]}
+              empty="No partner who offers this job is free then."
+              dense
+            />
+            {data.partners_total > data.partners.length && (
+              <p className="text-xs text-slate-500 mt-2">{`Showing the best ${data.partners.length} of ${data.partners_total}.`}</p>
+            )}
+          </Card>
+        </>
+      )}
+    </Shell>
+  );
+};
+
 export const Inspector = ({ type, id }) => {
   if (type === 'user') return <UserInspector id={id} />;
   if (type === 'partner') return <PartnerInspector id={id} />;
   if (type === 'booking') return <BookingInspector id={id} />;
   if (type === 'diagnosis') return <DiagnosisInspector id={id} />;
+  if (type === 'jobRequest') return <JobRequestInspector id={id} />;
   if (type === 'emergency') return <EmergencyInspector id={id} />;
   return <EmptyState title="Nothing to show." />;
 };

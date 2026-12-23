@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -25,7 +25,8 @@ from app.routers.booking_sync import RECIPIENT_RELATIONS, RecipientSync, is_care
 # =========================================================
 # JOB REQUESTS
 # The customer asks for a job; every partner nearby who can do it is
-# offered it, and the first to accept gets it (app/job_requests.py).
+# offered it, and the first to accept gets it (app/job_requests.py). When
+# nobody can, GigEzee staff arrange a partner (admin_job_requests.py).
 # =========================================================
 
 router = APIRouter(
@@ -42,6 +43,7 @@ PAST_GRACE_MINUTES = 10
 CLOSED_MESSAGES = {
     "TAKEN": "Another partner accepted this job first.",
     "EXPIRED": "This request has expired.",
+    "ARRANGING": "This request has expired.",
     "WITHDRAWN": "The customer cancelled this request.",
 }
 
@@ -67,6 +69,12 @@ def unavailable() -> HTTPException:
         status_code=503,
         detail="We couldn't reach the partners just now. Please try again in a moment."
     )
+
+
+def alert_if_handed_over(background: BackgroundTasks, db: Session, job: JobRequest, before: str) -> None:
+    """Tell staff once, when the request has just become theirs."""
+    if before == job_requests.OPEN and job.status == job_requests.ARRANGING:
+        background.add_task(job_requests.alert_staff, db.get_bind(), job.order_id)
 
 
 def check_rate(db: Session, caller: User, request: Request) -> None:
@@ -97,6 +105,7 @@ def check_rate(db: Session, caller: User, request: Request) -> None:
 def create_job_request(
     data: JobRequestCreate,
     request: Request,
+    background: BackgroundTasks,
     db: Session = Depends(get_db),
     caller: User = Depends(require_user)
 ):
@@ -143,7 +152,8 @@ def create_job_request(
     db.query(User.id).filter(User.id == caller.id).with_for_update().first()
 
     waiting = db.query(JobRequest.order_id).filter(
-        JobRequest.user_id == caller.id, JobRequest.status == "OPEN", JobRequest.expires_at > now
+        JobRequest.user_id == caller.id, JobRequest.status.in_(job_requests.WAITING),
+        JobRequest.expires_at > now
     ).first()
 
     if waiting:
@@ -162,12 +172,6 @@ def create_job_request(
         exclude_user_id=caller.id,
     )
 
-    if not partners:
-        raise HTTPException(
-            status_code=409,
-            detail="No partner near you is free for this job at that time. Please try another time."
-        )
-
     try:
         order = job_requests.send(
             db, caller, service, partners, bill,
@@ -177,6 +181,9 @@ def create_job_request(
         )
     except CannotSend:
         raise unavailable()
+
+    if not partners:
+        background.add_task(job_requests.alert_staff, db.get_bind(), order["orderId"])
 
     return {"order": order, "partners_notified": len(partners)}
 
@@ -201,7 +208,7 @@ def cancel_job_request(
     if job.status == "ACCEPTED":
         raise HTTPException(status_code=409, detail="A partner has already accepted this request.")
 
-    if job.status == "OPEN":
+    if job.status in job_requests.WAITING:
         try:
             job_requests.close(db, job, job_requests.WITHDRAWN)
         except CannotSend:
@@ -213,17 +220,21 @@ def cancel_job_request(
 @router.post("/{order_id}/expire")
 def expire_job_request(
     order_id: str,
+    background: BackgroundTasks,
     db: Session = Depends(get_db),
     caller: User = Depends(require_user)
 ):
-    """The customer's phone saw the time run out. The server's clock decides."""
+    """The customer's phone saw the time run out. The server's clock decides;
+    GigEzee staff then look for a partner farther away."""
     job = own_request(db, order_id, caller)
 
     if job.status == "OPEN" and job_requests.is_overdue(job, job_requests.ACCEPT_GRACE_SECONDS):
         try:
-            job_requests.close(db, job, job_requests.EXPIRED)
+            job_requests.hand_to_staff(db, job)
         except CannotSend:
             raise unavailable()
+
+        alert_if_handed_over(background, db, job, job_requests.OPEN)
 
     return {"status": job.status}
 
@@ -248,6 +259,7 @@ def accept_job_request(
     caller: User = Depends(require_user)
 ):
     job, _, partner = offered_job(db, order_id, caller)
+    before = job.status
 
     if not can_take_bookings(partner):
         raise HTTPException(status_code=403, detail="Your account can't take jobs right now.")
@@ -255,6 +267,10 @@ def accept_job_request(
     try:
         job_requests.accept(db, job, partner)
     except RequestClosed as closed:
+        if before == job_requests.OPEN and closed.status == job_requests.ARRANGING:
+            # Now, because background tasks don't run after an error
+            job_requests.alert_staff(db.get_bind(), order_id)
+
         raise HTTPException(
             status_code=409,
             detail=CLOSED_MESSAGES.get(closed.status, "This request is no longer open.")
@@ -275,10 +291,12 @@ def accept_job_request(
 @router.post("/{order_id}/decline")
 def decline_job_request(
     order_id: str,
+    background: BackgroundTasks,
     db: Session = Depends(get_db),
     caller: User = Depends(require_user)
 ):
     job, offer, _ = offered_job(db, order_id, caller)
+    before = job.status
 
     try:
         job_requests.decline(db, job, offer)
@@ -286,5 +304,7 @@ def decline_job_request(
         raise HTTPException(
             status_code=503, detail="Couldn't decline the job just now. Please try again."
         )
+
+    alert_if_handed_over(background, db, job, before)
 
     return {"status": offer.status}

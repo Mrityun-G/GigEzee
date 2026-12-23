@@ -121,7 +121,7 @@ pixels up. On a phone the sidebar folds into a menu button.
 ## 7. The sidebar
 
 1. Dashboard · 2. Customers · 3. Partners · 4. Partner Verification ·
-5. Service Categories · 6. Bookings · 7. Payments · 8. Partner Payouts ·
+5. Service Categories · 6. Bookings · Partner Requests · 7. Payments · 8. Partner Payouts ·
 9. Financial Ledger · 10. OTP Verification Logs · 11. Service Evidence ·
 12. Complaints & Disputes · 13. Refund Management · 14. Reviews & Ratings ·
 15. Notifications · 16. Reports & Analytics · 17. Admin Users &
@@ -132,7 +132,25 @@ Finance Overview, Trust & Safety, Emergencies, Support Center, Locations,
 AI Management, Marketing & Rewards, Data Integrity, Database Explorer and
 System Monitoring.
 
-## 8. Adding a partner
+## 8. Partner Requests
+
+When no partner nearby is free, or none accepts in time, the request comes
+here instead of ending. A red number in the sidebar says how many customers
+are waiting, and a message appears wherever you are in the portal. **Turn on
+desktop alerts** also shows them while you are in another tab. Super Admins
+get an email or SMS too, when those are set up (`SMTP_*`, `TWILIO_*`).
+
+1. **Find a partner** lists everyone who offers the job and is free then, at
+   any distance: online ones first, then the nearest.
+2. Call the partner to check they can go, then press **Link**. It becomes an
+   accepted booking at once, and the customer and partner are both told.
+3. If nobody can go, **Close without a partner** tells the customer.
+
+A request closes by itself two hours after the time the customer asked for.
+Linking and closing need the "Change bookings" permission (Super Admin,
+Admin, Operations Admin) and are in the **Audit Logs**.
+
+## 9. Adding a partner
 
 Partners normally sign up in the partner app. For someone signed up in
 person, **Partners → Add partner** (Super Admin, Admin and Operations

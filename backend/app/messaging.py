@@ -77,6 +77,22 @@ SMS_TEMPLATES = {
         "GigEzee: your suspension is lifted because a strike was overturned. "
         "You can get new jobs again."
     ),
+    "partner_needed": (
+        "GigEzee admin: no partner nearby took a {service} request near {area} "
+        "for {when}. Open Partner Requests in the admin portal to arrange one."
+    ),
+    "partner_arranged": (
+        "GigEzee: {partner} will do your {service} job on {when}. "
+        "Their number: {phone}."
+    ),
+    "job_arranged": (
+        "GigEzee: we arranged a {service} job for you on {when}. Open the "
+        "Jobs tab in the partner app for the address and phone number."
+    ),
+    "request_unfilled": (
+        "GigEzee: sorry, we couldn't find a partner for {service} on {when}. "
+        "Please try another time."
+    ),
     "phone_needed": (
         "GigEzee: your account has no mobile number. Please open the GigEzee "
         "app and add it, so the other person on a booking can reach you."
@@ -101,6 +117,7 @@ EMAIL_SUBJECTS = {
     "partner_suspended": "You're suspended from new jobs",
     "partner_suspension_lifted": "Your suspension is lifted",
     "phone_needed": "Please add your mobile number",
+    "partner_needed": "A customer needs a partner",
 }
 
 

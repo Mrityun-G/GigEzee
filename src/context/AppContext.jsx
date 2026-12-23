@@ -75,7 +75,9 @@ import {
 import { geocodeAddress } from '../lib/places';
 
 import {
+  isArranging,
   isBroadcast,
+  newlyArranged,
   toJob,
   unansweredMessage,
   wasTakenByAnother
@@ -945,13 +947,22 @@ const hasLiveRequest = Boolean(
       next.bookingStatus !== previous.bookingStatus &&
       next.bookingStatus === 'ACCEPTED'
     ) {
-      addNotification('member', {
-        title: 'Booking Accepted!',
-        desc: `${helperName} accepted your request for ${serviceTitle}.`,
-        screen: 'tracking',
-        tab: 'requests'
-      });
-      showToast(`${helperName} accepted your booking!`);
+      if (next.arrangedByStaff) {
+        // The server has already saved the notification
+        showToast(`We found you a partner: ${helperName}`, 5000);
+      } else {
+        addNotification('member', {
+          title: 'Booking Accepted!',
+          desc: `${helperName} accepted your request for ${serviceTitle}.`,
+          screen: 'tracking',
+          tab: 'requests'
+        });
+        showToast(`${helperName} accepted your booking!`);
+      }
+    }
+
+    if (isArranging(next) && !previous.arranging) {
+      showToast('No partner nearby is free. GigEzee is finding one for you.', 5000);
     }
 
     // Nobody took it: every partner said no, or time ran out
@@ -959,14 +970,17 @@ const hasLiveRequest = Boolean(
       next.bookingStatus !== previous.bookingStatus &&
       ['DECLINED', 'EXPIRED'].includes(next.bookingStatus)
     ) {
-      const desc = unansweredMessage(next.bookingStatus);
+      const desc = unansweredMessage(next.bookingStatus, next.arranging);
 
-      addNotification('member', {
-        title: 'No partner available',
-        desc: `${serviceTitle}: ${desc}`,
-        screen: 'home',
-        tab: 'home'
-      });
+      // The server saves this one itself when staff couldn't find anyone
+      if (!next.arranging) {
+        addNotification('member', {
+          title: 'No partner available',
+          desc: `${serviceTitle}: ${desc}`,
+          screen: 'home',
+          tab: 'home'
+        });
+      }
       showToast(desc, 5000);
     }
 
@@ -1159,6 +1173,7 @@ const hasLiveRequest = Boolean(
           lastOrderSnapshotRef.current = {
             bookingStatus: val.bookingStatus,
             currentStep: val.currentStep,
+            arranging: Boolean(val.arranging),
             chargeIds: Object.keys(val.extraCharges || {}),
             repairPhotoAt: val.repairPhotoAt || null
           };
@@ -1945,6 +1960,8 @@ useEffect(() => {
     role !== 'member' ||
     !isBroadcast(activeOrder) ||
     activeOrder.bookingStatus !== 'PENDING' ||
+    // GigEzee staff have it now; there is no countdown
+    isArranging(activeOrder) ||
     !activeOrder.orderId ||
     !activeOrder.createdAt
   ) {
@@ -1986,6 +2003,7 @@ useEffect(() => {
   activeOrder.orderId,
   activeOrder.broadcast,
   activeOrder.bookingStatus,
+  activeOrder.arranging,
   activeOrder.createdAt
 ]);
 
@@ -2042,6 +2060,9 @@ useEffect(() => {
 // The request on screen, to notice when another partner takes it
 const shownRequestIdRef = useRef(null);
 
+// Accepted jobs already seen, to notice when GigEzee staff add one
+const acceptedIdsRef = useRef(null);
+
 useEffect(() => {
   // Only while a partner is signed in; logging out stops the listener
   if (
@@ -2087,6 +2108,7 @@ console.log(
 const requestsRef = ref(db, requestPath);
 
       knownRatedRequestIdsRef.current = null;
+      acceptedIdsRef.current = null;
 
       unsubscribe = onValue(
         requestsRef,
@@ -2096,6 +2118,26 @@ const requestsRef = ref(db, requestPath);
           console.log('📥 PARTNER BOOKING DATA:', data);
 
           syncPartnerReviews(data);
+
+          // GigEzee staff linked this partner to a customer: nothing to
+          // accept, so show it at once
+          const arranged = newlyArranged(data, acceptedIdsRef.current);
+
+          acceptedIdsRef.current = new Set(
+            Object.entries(data || {})
+              .filter(([, request]) => request?.status === 'ACCEPTED')
+              .map(([id]) => id)
+          );
+
+          if (arranged.length) {
+            refreshPartnerOverview();
+            showToast(`GigEzee arranged a job for you: ${arranged[0].serviceTitle}`, 6000);
+
+            // Never replaces a job that is already on screen
+            if (!activeOrderRef.current.orderId) {
+              openScheduledJob(arranged[0].requestId);
+            }
+          }
 
           if (wasTakenByAnother(shownRequestIdRef.current, data)) {
             showToast('Another partner accepted that job first.', 5000);
@@ -3818,14 +3860,16 @@ const handleConfirmBooking = async () => {
   setBookFor(EMPTY_BOOK_FOR);
   setCareHours(null);
 
+  const sentTo = order.arranging ? 'to GigEzee' : 'to partners nearby';
+
   addNotification(
     'member',
     {
       title: 'Request Sent',
 
       desc: bookedFor
-        ? `Your ${order.serviceTitle} request for ${bookedFor.name} (${relationLabel(bookedFor.relation)}) has been sent to partners nearby.`
-        : `Your ${order.serviceTitle} request has been sent to partners nearby.`,
+        ? `Your ${order.serviceTitle} request for ${bookedFor.name} (${relationLabel(bookedFor.relation)}) has been sent ${sentTo}.`
+        : `Your ${order.serviceTitle} request has been sent ${sentTo}.`,
 
       screen: 'tracking',
 
@@ -3833,7 +3877,12 @@ const handleConfirmBooking = async () => {
     }
   );
 
-  showToast('Request sent to partners near you. The first to accept gets the job.');
+  showToast(
+    order.arranging
+      ? 'No partner nearby is free. GigEzee is finding one for you.'
+      : 'Request sent to partners near you. The first to accept gets the job.',
+    5000
+  );
 
   navigateTo(
     'tracking',
@@ -4517,6 +4566,14 @@ const openAcceptedJob = (requestId, partnerId, acceptedPartnerName) => {
   );
 };
 
+// Put one of the partner's accepted jobs on screen; the order listener
+// fills in the rest
+const openScheduledJob = (orderId) => {
+  if (!orderId || activeOrderRef.current.orderId === orderId) return;
+
+  setActiveOrder({ ...EMPTY_ORDER, orderId, requestId: orderId });
+};
+
 const acceptIncomingJob = async () => {
   const requestId =
     incomingJobDetails?.requestId;
@@ -4998,6 +5055,7 @@ return (
       togglePartnerDuty,
 
       acceptIncomingJob,
+      openScheduledJob,
       declineIncomingJob,
 
       sendChatMessage,

@@ -46,9 +46,26 @@ export const searchJobs = (services, text, meantTitle = null) => {
 // Sent to everyone nearby, so only the server may close or assign it
 export const isBroadcast = (order) => Boolean(order?.broadcast);
 
+// Nobody nearby could take it, so GigEzee staff are finding a partner
+// farther away (backend/app/routers/admin_job_requests.py)
+export const isArranging = (order) =>
+  Boolean(order?.arranging) && order.bookingStatus === 'PENDING';
+
+// Jobs staff gave this partner that weren't there when the app last looked.
+// `known` is the set of order ids already seen, or null on the first look.
+export const newlyArranged = (requests, known) =>
+  known
+    ? Object.entries(requests || {})
+        .filter(([id, request]) =>
+          request?.arrangedByStaff && request.status === 'ACCEPTED' && !known.has(id))
+        .map(([id, request]) => ({ ...request, requestId: id }))
+    : [];
+
 // What the customer is told when a request ends with nobody taking it
-export const unansweredMessage = (status) =>
-  status === 'DECLINED'
+export const unansweredMessage = (status, arranging = false) =>
+  arranging
+    ? "We couldn't find a partner for this time. Please try another time."
+    : status === 'DECLINED'
     ? 'No partner near you could take this job. Please try another time.'
     : 'No partner accepted in time. Please try again.';
 

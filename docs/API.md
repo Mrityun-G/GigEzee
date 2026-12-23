@@ -17,11 +17,15 @@ The first to accept is linked to it, and only then is there a booking.
 
 | Method | Path | Who | What |
 |---|---|---|---|
-| POST | `/job-requests` | customer | Body `{"service_id", "latitude", "longitude", "area", "scheduled_at" (epoch ms), "scheduled_label", "duration_minutes"?, "booked_for"?, "expected_total"}`. Returns `{"order", "partners_notified"}`. 409 when no partner is free nearby or the price changed. |
+| POST | `/job-requests` | customer | Body `{"service_id", "latitude", "longitude", "area", "scheduled_at" (epoch ms), "scheduled_label", "duration_minutes"?, "booked_for"?, "expected_total"}`. Returns `{"order", "partners_notified"}`. With nobody free nearby, `partners_notified` is 0, `order.arranging` is true and staff find a partner. 409 when the price changed or another request is still waiting. |
 | POST | `/job-requests/{order}/accept` | partner | 409 when another partner was first, or it was cancelled or timed out. |
-| POST | `/job-requests/{order}/decline` | partner | When every partner has declined, the request closes. |
+| POST | `/job-requests/{order}/decline` | partner | When every partner has declined, staff take over (`arranging`). |
 | POST | `/job-requests/{order}/cancel` | customer | Only until a partner accepts. |
-| POST | `/job-requests/{order}/expire` | customer | Closes it once its time is up; `OPEN` when it isn't yet. The server also does this by itself. |
+| POST | `/job-requests/{order}/expire` | customer | Hands it to staff once its time is up (`ARRANGING`); `OPEN` when it isn't yet. The server also does this by itself. |
+| GET | `/admin/job-requests` | staff | Everyone waiting for staff to find a partner. |
+| GET | `/admin/job-requests/{order}` | staff | One of them, with the partners who offer the job and are free then, at any distance. |
+| POST | `/admin/job-requests/{order}/assign` | `bookings` | Body `{"partner_id"}`. Makes an accepted booking and tells both. 409 when it already has a partner, was cancelled, or the partner isn't free any more. |
+| POST | `/admin/job-requests/{order}/close` | `bookings` | Body `{"note"?}`. Nobody can go; the customer is told. |
 
 ## 1. Job verification (customer and partner apps)
 
