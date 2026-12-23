@@ -12,6 +12,7 @@ import { AuthScreen } from './screens/AuthScreen';
 import { ChatModal } from './components/ChatModal';
 import { VideoCall } from './components/VideoCall';
 import { EmergencyModal } from './components/EmergencyModal';
+import { AddressCheckModal } from './components/AddressCheckModal';
 import { startDomTranslator } from './lib/domTranslator';
 import { loadOrReload } from './lib/chunkReload';
 
@@ -174,6 +175,7 @@ const AppContent = () => {
 
       {/* Global Modals & Overlays */}
       <EmergencyModal />
+      <AddressCheckModal />
 
       {/* Global Tactile Toast Notification */}
       {toastMessage && (

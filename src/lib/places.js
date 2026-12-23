@@ -98,7 +98,8 @@ export const reverseGeocode = async ({ lat, lng }) => {
 
 /**
  * Finds a typed address, preferring matches near `near`.
- * Resolves to { lat, lng }, or null when it can't be found.
+ * Resolves to { lat, lng, address }, or null when it can't be found. Google
+ * guesses at a mistyped address, so show `address` to whoever typed it.
  */
 export const geocodeAddress = async (address, near) => {
   const query = (address || '').trim();
@@ -119,7 +120,9 @@ export const geocodeAddress = async (address, near) => {
       ...(box && { bounds: box })
     });
     const match = results.find(isUsableMatch);
-    return match ? match.geometry.location.toJSON() : null;
+    return match
+      ? { ...match.geometry.location.toJSON(), address: match.formatted_address }
+      : null;
   });
 
   if (found !== undefined) return found;
@@ -129,7 +132,9 @@ export const geocodeAddress = async (address, near) => {
     const [place] = await nominatim(
       `/search?format=jsonv2&limit=1&countrycodes=in${viewbox}&q=${encodeURIComponent(query)}`
     );
-    return place ? { lat: Number(place.lat), lng: Number(place.lon) } : null;
+    return place
+      ? { lat: Number(place.lat), lng: Number(place.lon), address: place.display_name }
+      : null;
   } catch (error) {
     console.warn('Address lookup failed:', error?.message);
     return null;
