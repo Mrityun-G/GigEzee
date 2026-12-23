@@ -62,6 +62,20 @@ test.describe('Scenario E: staff investigate a booking', () => {
     expect(errors).toEqual([]);
   });
 
+  test('the locations map tells OpenStreetMap which site is asking', async ({ page }) => {
+    // The live portal's Referrer-Policy (firebase.json) hides the site's address
+    await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+      const policy = Object.assign(document.createElement('meta'), { name: 'referrer', content: 'same-origin' });
+      document.head.append(policy);
+    }));
+    await page.route('https://*.tile.openstreetmap.org/**', (route) => route.abort());
+
+    // OpenStreetMap answers "403 Access blocked" to tiles requested without it
+    const tile = page.waitForRequest(/tile\.openstreetmap\.org/, { timeout: 30000 });
+    await page.goto(`${OWNER_PORTAL}#/locations`);
+    expect((await (await tile).allHeaders()).referer).toBe(OWNER_PORTAL);
+  });
+
   test('payments, evidence, complaints and audit pages load with data or an empty state', async ({ page }) => {
     const errors = watchErrors(page);
 
