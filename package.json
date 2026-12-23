@@ -15,6 +15,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@capacitor-firebase/authentication": "^8.7.0",
     "@capacitor-firebase/crashlytics": "^8.7.0",
     "@capacitor/android": "^8.5.2",
     "@capacitor/cli": "^8.5.2",
@@ -37,6 +38,9 @@
     "vite": "^6.1.0"
   },
   "overrides": {
-    "@grpc/grpc-js": "^1.14.7"
+    "@grpc/grpc-js": "^1.14.7",
+    "@capacitor-firebase/authentication": {
+      "firebase": "$firebase"
+    }
   }
 }

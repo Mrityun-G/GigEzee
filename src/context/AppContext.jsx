@@ -31,6 +31,7 @@ import {
   EmailAuthProvider,
   deleteUser,
   GoogleAuthProvider,
+  signInWithCredential,
   signInWithPopup
 } from 'firebase/auth';
 
@@ -45,6 +46,7 @@ import { CLOSED_BOOKING_STATUSES, isClosedBooking, wasJobCancelled } from '../li
 
 import { authorizedFetch, authorizedFetchOrNull } from '../lib/authorizedFetch';
 import { PORTAL } from '../lib/portal';
+import { chooseGoogleAccount, forgetGoogleAccount, isAndroidApp } from '../lib/nativeGoogle';
 import { detectPlaceName } from '../lib/geo';
 import { EVENTS, startAnalytics, track, trackScreen } from '../lib/analytics';
 import { setErrorScreen, startErrorTracking } from '../lib/errorTracking';
@@ -358,6 +360,10 @@ const googleErrorMessage = (err) => {
       return 'This email already has a GigEzee password. Please log in with your email and password.';
     case 'auth/user-disabled':
       return 'This account has been disabled. Please contact GigEzee support.';
+    case 'google/no-account':
+      return 'Add a Google account in your phone settings first, or log in with your email and password.';
+    case 'google/not-set-up':
+      return 'Google sign-in is not set up for this app yet. Please log in with your email and password.';
     case 'auth/network-request-failed':
       return "Couldn't reach Google. Check your internet and try again.";
     default:
@@ -3033,12 +3039,6 @@ const signIn = async (
   const signInWithGoogle = async () => {
     const targetRole = PORTAL;
 
-    // Google refuses to sign anyone in inside an app's built-in browser
-    if (window.Capacitor?.isNativePlatform?.()) {
-      showToast('Google sign-in works on the GigEzee website. In the app, please log in with your email and password.');
-      return;
-    }
-
     if (!isFirebaseConfigured || !auth) {
       showToast('Google sign-in is not set up correctly. Please log in with your email and password.');
       return;
@@ -3048,12 +3048,24 @@ const signIn = async (
     loginInProgressRef.current = true;
 
     try {
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
+      let credential;
 
-      // Nothing may be awaited before this: browsers only allow a pop-up
-      // that opens straight from the tap
-      const credential = await signInWithPopup(auth, provider);
+      if (isAndroidApp()) {
+        // Google refuses to sign anyone in inside an app's built-in
+        // browser, so the phone's own account chooser is used instead
+        const idToken = await chooseGoogleAccount();
+        credential = await signInWithCredential(
+          auth,
+          GoogleAuthProvider.credential(idToken)
+        );
+      } else {
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+
+        // Nothing may be awaited before this: browsers only allow a pop-up
+        // that opens straight from the tap
+        credential = await signInWithPopup(auth, provider);
+      }
 
       // An account that began with a password has no name or photo of its
       // own in Firebase, only on the Google login linked to it
@@ -3122,6 +3134,7 @@ const signIn = async (
       try {
 
         await signOut(auth);
+        forgetGoogleAccount();
 
       } catch (err) {
 
