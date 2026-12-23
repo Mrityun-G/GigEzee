@@ -43,8 +43,8 @@ export const parseStack = (stack) =>
       lineNumber: Number(line)
     }));
 
-// Both apps share one Android id, so Crashlytics shows them as one app;
-// the "app" key says which one a report came from
+// Crashlytics can show both apps as one (see withEveryApp in
+// tools/build-apks.mjs); the "app" key says which one a report came from
 export const startCrashlytics = async (portal) => {
   app = portal;
 

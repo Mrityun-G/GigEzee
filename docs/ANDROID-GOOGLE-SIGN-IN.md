@@ -6,7 +6,7 @@ same GigEzee account as on the website.
 Google only answers apps it knows, so each signing key that builds the apps
 has to be registered in Firebase once.
 
-## Register a signing key (once per key)
+## Register a signing key (once per key, for each app)
 
 1. Find the key's SHA-1. For test APKs from `npm run apk`, on the computer
    that builds them:
@@ -19,8 +19,11 @@ has to be registered in Firebase once.
    Console instead.
 2. Open the [KOODAM project settings](https://console.firebase.google.com/project/koodam-5c95e/settings/general)
    in the Firebase console.
-3. Under **Your apps**, choose the Android app `in.gigezee.app`, then
-   **Add fingerprint**. Paste the SHA-1 and save.
+3. Under **Your apps**, choose the Android app `in.gigezee.app` (customer),
+   then **Add fingerprint**. Paste the SHA-1 and save.
+4. Do the same for `in.gigezee.partner` (partner). If it isn't listed, choose
+   **Add app** → **Android**, enter that package name and the SHA-1, and
+   choose **Register app**.
 
 It can take a few minutes to start working. `android/app/google-services.json`
 must be in place when the apps are built

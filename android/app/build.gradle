@@ -4,7 +4,9 @@ android {
     namespace = "in.gigezee.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "in.gigezee.app"
+        // The partner app has its own id, so both fit on one phone.
+        // tools/build-apks.mjs passes it; without it this is the customer app.
+        applicationId project.findProperty('gigezeeAppId') ?: "in.gigezee.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
