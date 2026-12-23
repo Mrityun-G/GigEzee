@@ -63,7 +63,7 @@ test.describe('Scenario E: staff investigate a booking', () => {
   });
 
   test('the locations map tells OpenStreetMap which site is asking', async ({ page }) => {
-    // The live portal's Referrer-Policy (firebase.json) hides the site's address
+    // Even under a Referrer-Policy that hides the site's address
     await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
       const policy = Object.assign(document.createElement('meta'), { name: 'referrer', content: 'same-origin' });
       document.head.append(policy);

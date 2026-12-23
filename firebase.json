@@ -69,7 +69,7 @@
             },
             {
               "key": "Referrer-Policy",
-              "value": "same-origin"
+              "value": "strict-origin-when-cross-origin"
             },
             {
               "key": "Cache-Control",
@@ -114,7 +114,7 @@
             },
             {
               "key": "Referrer-Policy",
-              "value": "same-origin"
+              "value": "strict-origin-when-cross-origin"
             },
             {
               "key": "Permissions-Policy",

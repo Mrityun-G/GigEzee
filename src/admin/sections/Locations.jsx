@@ -1,51 +1,23 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Circle, CircleMarker, MapContainer, Popup, TileLayer, useMap } from 'react-leaflet';
-import 'leaflet/dist/leaflet.css';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
+import { loadOrReload } from '../../lib/chunkReload';
+import { useGoogleMaps } from '../../lib/googleMaps';
+import { COLORS } from '../locationMarks';
 import { useResource } from '../hooks';
 import { useInspect } from '../context';
 import {
   Card, Chip, DataTable, FilterRow, Loaded, Notice, PageHeader, Segmented, StatTile
 } from '../ui';
-import { bookingStatus, count, dateTime, emergencyStatus } from '../format';
+import { bookingStatus, count, dateTime } from '../format';
+
+// Only the map in use is downloaded
+const GoogleMapView = lazy(loadOrReload(() => import('../LocationsGoogleMap')));
+const OsmMapView = lazy(loadOrReload(() => import('../LocationsOsmMap')));
 
 const PERIODS = [
   { value: 30, label: '30 days' },
   { value: 90, label: '90 days' },
   { value: 365, label: '1 year' }
 ];
-
-// Marks: online partners in the accent, offline ones in the de-emphasis grey,
-// bookings in the second series colour and open emergencies in the
-// critical status colour - each named in the legend, never colour alone
-const COLORS = {
-  online: '#2a78d6',
-  offline: '#898781',
-  booking: '#eb6834',
-  emergency: '#d03b3b'
-};
-
-const CHENNAI = [13.0827, 80.2707];
-
-const FitToPoints = ({ points }) => {
-  const map = useMap();
-
-  useEffect(() => {
-    if (!points.length) return;
-
-    if (points.length === 1) {
-      map.setView(points[0], 13);
-      return;
-    }
-
-    const lats = points.map((point) => point[0]);
-    const lngs = points.map((point) => point[1]);
-    map.fitBounds([[Math.min(...lats), Math.min(...lngs)], [Math.max(...lats), Math.max(...lngs)]], { padding: [30, 30], maxZoom: 14 });
-    // Fit once per data set, not on every render
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [points.length]);
-
-  return null;
-};
 
 const LegendKey = ({ color, label, ring }) => (
   <span className="inline-flex items-center gap-1.5 text-xs text-slate-600">
@@ -60,6 +32,8 @@ const LegendKey = ({ color, label, ring }) => (
 
 export default function Locations({ section }) {
   const inspect = useInspect();
+  const provider = useGoogleMaps();
+  const Map = provider === 'ready' ? GoogleMapView : OsmMapView;
   const [days, setDays] = useState(90);
   const [layers, setLayers] = useState({ partners: true, radius: true, bookings: true, emergencies: true });
   const resource = useResource('/admin/locations', { days });
@@ -116,72 +90,11 @@ export default function Locations({ section }) {
               </div>
 
               <div className="rounded-2xl overflow-hidden border border-slate-200" style={{ height: 520 }}>
-                <MapContainer center={CHENNAI} zoom={11} style={{ height: '100%', width: '100%' }} scrollWheelZoom>
-                  <TileLayer
-                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                    maxZoom={19}
-                    // OpenStreetMap blocks tiles requested without the site's address
-                    referrerPolicy="strict-origin-when-cross-origin"
-                  />
-                  <FitToPoints points={points} />
-
-                  {layers.radius && layers.partners && data.partners.map((partner) => (
-                    <Circle
-                      key={`r-${partner.id}`}
-                      center={[partner.lat, partner.lng]}
-                      radius={partner.radius_km * 1000}
-                      pathOptions={{ color: COLORS.online, weight: 1, opacity: 0.5, fillColor: COLORS.online, fillOpacity: 0.05 }}
-                      interactive={false}
-                    />
-                  ))}
-
-                  {layers.bookings && data.bookings.map((booking) => (
-                    <CircleMarker
-                      key={`b-${booking.id}`}
-                      center={[booking.lat, booking.lng]}
-                      radius={4.5}
-                      pathOptions={{ color: '#ffffff', weight: 1.5, fillColor: COLORS.booking, fillOpacity: 0.9 }}
-                    >
-                      <Popup>
-                        <p className="font-semibold">{booking.service}</p>
-                        <p>{`${bookingStatus(booking.status).label} · ${dateTime(booking.created_at)}`}</p>
-                        <button type="button" className="text-[#1c5cab] font-semibold mt-1" onClick={() => inspect('booking', booking.id)}>Open booking</button>
-                      </Popup>
-                    </CircleMarker>
-                  ))}
-
-                  {layers.partners && data.partners.map((partner) => (
-                    <CircleMarker
-                      key={`p-${partner.id}`}
-                      center={[partner.lat, partner.lng]}
-                      radius={7}
-                      pathOptions={{ color: '#ffffff', weight: 2, fillColor: partner.present ? COLORS.online : COLORS.offline, fillOpacity: 1 }}
-                    >
-                      <Popup>
-                        <p className="font-semibold">{partner.name}</p>
-                        <p>{`${partner.present ? 'Online' : 'Offline'} · travels ${partner.radius_km} km${partner.active ? '' : ' · cannot take jobs'}`}</p>
-                        <p className="text-xs">{partner.skills.join(', ') || 'No services listed'}</p>
-                        <button type="button" className="text-[#1c5cab] font-semibold mt-1" onClick={() => inspect('partner', partner.id)}>Open partner</button>
-                      </Popup>
-                    </CircleMarker>
-                  ))}
-
-                  {layers.emergencies && data.emergencies.map((emergency) => (
-                    <CircleMarker
-                      key={`e-${emergency.id}`}
-                      center={[emergency.lat, emergency.lng]}
-                      radius={9}
-                      pathOptions={{ color: '#ffffff', weight: 2, fillColor: COLORS.emergency, fillOpacity: 1 }}
-                    >
-                      <Popup>
-                        <p className="font-semibold">{`${emergency.service_type} emergency`}</p>
-                        <p>{emergencyStatus(emergency.status).label}</p>
-                        <button type="button" className="text-[#1c5cab] font-semibold mt-1" onClick={() => inspect('emergency', emergency.id)}>Open</button>
-                      </Popup>
-                    </CircleMarker>
-                  ))}
-                </MapContainer>
+                {provider === 'loading' ? null : (
+                  <Suspense fallback={null}>
+                    <Map data={data} layers={layers} points={points} />
+                  </Suspense>
+                )}
               </div>
               {!points.length && (
                 <Notice tone="info" className="mt-3">

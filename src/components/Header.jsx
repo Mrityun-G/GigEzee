@@ -1,6 +1,8 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
+import { reverseGeocode, searchPlaces } from '../lib/places';
+import { useGoogleMaps } from '../lib/googleMaps';
 
 export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
   const {
@@ -29,25 +31,6 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
   // A new photo gets a fresh chance to load
   useEffect(() => setAvatarFailed(false), [headerAvatar]);
 
-  // Area name for a point, e.g. "Sholinganallur, Chennai"
-  const describePlace = (address = {}) => {
-    const area =
-      address.neighbourhood ||
-      address.suburb ||
-      address.residential ||
-      address.city_district ||
-      address.quarter;
-
-    const city =
-      address.city ||
-      address.town ||
-      address.village ||
-      address.municipality ||
-      address.county;
-
-    return [area, city].filter(Boolean).join(', ');
-  };
-
   const [locating, setLocating] = useState(false);
 
   // Detect where the user is from the device GPS
@@ -65,25 +48,10 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
         setUserCoords({ lat: latitude, lng: longitude });
 
         try {
-          const response = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}`,
-            {
-              headers: {
-                'Accept': 'application/json',
-                'Accept-Language': 'en'
-              }
-            }
-          );
-
-          if (!response.ok) {
-            throw new Error(
-              `Location lookup failed: ${response.status}`
-            );
-          }
-
-          const detectedLocation = describePlace(
-            (await response.json()).address
-          );
+          const detectedLocation = await reverseGeocode({
+            lat: latitude,
+            lng: longitude
+          });
 
           if (detectedLocation) {
             setLocation(detectedLocation);
@@ -121,12 +89,13 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
     }
   }, []);
 
-  // Search for an area by name (OpenStreetMap)
+  // Search for an area by name
+  const googleMaps = useGoogleMaps();
   const [placeQuery, setPlaceQuery] = useState('');
   const [placeResults, setPlaceResults] = useState([]);
   const [searchingPlaces, setSearchingPlaces] = useState(false);
 
-  const searchPlaces = async (event) => {
+  const submitPlaceSearch = async (event) => {
     event.preventDefault();
     const query = placeQuery.trim();
     if (query.length < 3) return;
@@ -134,25 +103,7 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
     setSearchingPlaces(true);
 
     try {
-      const response = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&countrycodes=in&q=${encodeURIComponent(query)}`,
-        { headers: { 'Accept': 'application/json', 'Accept-Language': 'en' } }
-      );
-
-      if (!response.ok) {
-        throw new Error(`Place search failed: ${response.status}`);
-      }
-
-      const places = await response.json();
-
-      setPlaceResults(
-        places.map((place) => ({
-          id: place.place_id,
-          label: describePlace(place.address) || place.display_name,
-          lat: Number(place.lat),
-          lng: Number(place.lon)
-        }))
-      );
+      setPlaceResults(await searchPlaces(query, userCoords));
     } catch (error) {
       console.error('Place search failed:', error);
       showToast('Could not search places. Please try again.');
@@ -161,9 +112,16 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
     }
   };
 
-  const pickPlace = (place) => {
+  const pickPlace = async (place) => {
+    try {
+      setUserCoords(await place.locate());
+    } catch (error) {
+      console.error('Place lookup failed:', error);
+      showToast('Could not find that place. Please try again.');
+      return;
+    }
+
     setLocation(place.label);
-    setUserCoords({ lat: place.lat, lng: place.lng });
     setShowLocationMenu(false);
     setPlaceResults([]);
     setPlaceQuery('');
@@ -429,7 +387,7 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
                 {locating ? 'Finding you…' : 'Use my current location'}
               </button>
 
-              <form onSubmit={searchPlaces} className="flex gap-2">
+              <form onSubmit={submitPlaceSearch} className="flex gap-2">
                 <input
                   value={placeQuery}
                   onChange={(event) => setPlaceQuery(event.target.value)}
@@ -455,6 +413,13 @@ export const Header = ({ subtitle = 'Home', onRefresh, refreshing }) => {
                   <span className="truncate">{place.label}</span>
                 </button>
               ))}
+
+              {/* Google requires its name beside results shown without a map */}
+              {googleMaps === 'ready' && (
+                <p translate="no" className="text-[11px] text-slate-500 text-right">
+                  Google Maps
+                </p>
+              )}
             </div>
           </div>
         </div>

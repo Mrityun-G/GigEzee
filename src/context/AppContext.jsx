@@ -70,9 +70,9 @@ import {
 
 import {
   haversineDistanceKm,
-  estimateEtaMinutes,
-  geocodeAddress
+  estimateEtaMinutes
 } from '../lib/geo';
+import { geocodeAddress } from '../lib/places';
 
 import {
   isBroadcast,
@@ -1453,8 +1453,8 @@ const hasLiveRequest = Boolean(
     : null;
 
 
-  // From the road distance at city-traffic speed: OSRM's own duration
-  // assumes empty roads, far too optimistic for Indian traffic
+  // From the road distance at city-traffic speed: the route's own
+  // duration assumes empty roads, far too optimistic for Indian traffic
   const liveEtaMinutes =
     liveDistanceKm != null
       ? estimateEtaMinutes(liveDistanceKm)
