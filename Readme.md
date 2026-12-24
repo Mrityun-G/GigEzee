@@ -10,7 +10,7 @@ Hosted on Google Cloud (see [docs/DEPLOY-GOOGLE-CLOUD.md](docs/DEPLOY-GOOGLE-CLO
 
 The older Vercel addresses (koodam-app.vercel.app and gigezee-admin-portal.vercel.app) redirect to these sites; keep both Vercel projects so old links work.
 
----
+
 
 ## Key Features
 
