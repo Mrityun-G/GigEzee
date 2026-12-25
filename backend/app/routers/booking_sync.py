@@ -200,6 +200,9 @@ PRICE_TOLERANCE = 1.0
 # once the partner's own sync has recorded them, but can't set them first.
 PARTNER_OWNED_STATUSES = ("ACCEPTED", "IN_PROGRESS", "DECLINED")
 
+# Bookings whose live order the two phones still follow
+LIVE_STATUSES = ("PENDING", "ACCEPTED", "IN_PROGRESS")
+
 # How far in the past a customer may date a booking (phone clocks drift)
 BACKDATE_MINUTES = 30
 
@@ -651,7 +654,9 @@ def apply_sync(db: Session, data: BookingSync, caller: Optional[User] = None, re
     if not lifecycle.is_server_mode(detail) or (data.current_step or 0) < 4:
         detail.current_step = data.current_step
 
-    if data.duration_minutes:
+    # The hours are what the bill was checked against (lowest_bill), so they
+    # are fixed when the booking is first recorded, like the booked amount
+    if is_new:
         detail.duration_minutes = data.duration_minutes
 
     sync_recipient(db, booking, data)
@@ -706,6 +711,24 @@ def apply_sync(db: Session, data: BookingSync, caller: Optional[User] = None, re
     )
 
     return booking
+
+
+def restore_live_hours(db: Session, data: BookingSync, booking: Booking) -> None:
+    """
+    Put the booked hours back on the live order when a device's copy differs.
+    The partner's app shows the hours from there, so a customer who raised
+    them would otherwise get work they didn't pay for.
+    """
+    detail = db.get(BookingDetail, booking.id)
+
+    if booking.status not in LIVE_STATUSES or data.duration_minutes == detail.duration_minutes:
+        return
+
+    logger.warning(
+        "Booking %s: device sent %s minutes, %s were booked; keeping the booked time",
+        data.firebase_order_id, data.duration_minutes, detail.duration_minutes
+    )
+    lifecycle.write_live_order(data.firebase_order_id, {"durationMinutes": detail.duration_minutes})
 
 
 def to_iso_utc(value: Optional[datetime]) -> Optional[str]:
@@ -978,6 +1001,8 @@ def sync_booking(
         db.rollback()
         booking = apply_sync(db, data, caller, request)
         db.commit()
+
+    restore_live_hours(db, data, booking)
 
     return {
         "booking_id": booking.id,

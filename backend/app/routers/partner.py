@@ -20,7 +20,7 @@ from app.authz import (
 from app.database import get_db
 from app.escalations import is_deactivated, is_suspended
 from app.file_checks import read_checked, safe_file_name
-from app.presence import is_present, mark_seen
+from app.presence import mark_seen
 from app.firebase_rtdb import link_partner_owner
 from app.models.partner import Partner
 from app.phone_numbers import mobile_digits
@@ -632,10 +632,8 @@ def heartbeat(
     }
 
 
-# The number a member calls once they've booked. Kept out of the
-# home-screen listing so a partner's phone isn't handed to everyone who
-# opens the app - it's asked for here, for one partner, by a signed-in
-# member who is making a booking.
+# The number a customer calls about a job the partner has accepted. The app
+# itself reads it from the live order, which only gets it on acceptance.
 @router.get("/{identifier}/contact")
 def get_partner_contact(
     identifier: UUID,
@@ -653,31 +651,25 @@ def get_partner_contact(
     if caller is None:
         raise HTTPException(status_code=404, detail="Account not found")
 
-    # Their own number, a customer who has booked them, or a customer about
-    # to book them (they're online now, which booking needs). Not anyone
-    # walking the partner list: that would hand every partner's phone
-    # number to whoever asks.
-    has_booked = db.query(Booking.id).filter(
+    # Their own number, or a customer whose job they have accepted and not
+    # finished. Only the partner's side can make a booking ACCEPTED or
+    # IN_PROGRESS; a request the customer made alone (PENDING) or one they
+    # marked themselves (COMPLETED, CANCELLED) doesn't count, or anyone could
+    # collect numbers by asking for bookings.
+    has_accepted_job = db.query(Booking.id).filter(
         Booking.partner_id == partner.id,
-        Booking.user_id == caller.id
+        Booking.user_id == caller.id,
+        Booking.status.in_(UPCOMING_STATUSES)
     ).first() is not None
-
-    about_to_book = (
-        caller.role != "PARTNER"
-        and is_present(partner)
-        and not is_suspended(partner)
-        and not is_deactivated(partner)
-    )
 
     if not (
         owner.id == caller.id
-        or has_booked
-        or about_to_book
+        or has_accepted_job
         or is_admin(caller)
     ):
         raise HTTPException(
             status_code=403,
-            detail="You can see a partner's number once you book them."
+            detail="You can see a partner's number once they accept your booking."
         )
 
     return {

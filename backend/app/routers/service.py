@@ -163,8 +163,7 @@ def partner_listing(
 ) -> dict:
     # No email or phone here. This list is read by every member on the
     # home screen, and a partner's contact details aren't theirs to
-    # have: the booking flow asks for the number it needs, once, from
-    # /partners/{id}/contact.
+    # have: they get the number once the partner accepts their job.
     return {
         "partner_id": partner.id,
         "name": user.name,

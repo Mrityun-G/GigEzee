@@ -26,6 +26,8 @@
   (and their chats and calls) keep the old rule (any signed-in user)
   while rulesConfig/legacyClients is not false. Once every phone runs the update, set rulesConfig/legacyClients
   to false in the Firebase console and the old rule stops applying.
+  The booked hours (durationMinutes) are fixed when an order is created: the
+  price was worked out from them, and the partner's app shows them.
   Phone (IVR) bookings carry customerUid "phone-booking", which no
   sign-in has, so only their partner and the server see them.
 
@@ -69,7 +71,7 @@
       "$orderId": {
         ".read": "auth != null && (data.child('customerUid').val() === auth.uid || (data.child('partnerId').isString() && root.child('partnerOwners').child(data.child('partnerId').val()).val() === auth.uid) || (!data.child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))",
         ".write": "auth != null && ((!data.exists() && (newData.child('customerUid').val() === auth.uid || (!newData.child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))) || (data.exists() && (data.child('customerUid').val() === auth.uid || (data.child('partnerId').isString() && root.child('partnerOwners').child(data.child('partnerId').val()).val() === auth.uid) || (!data.child('customerUid').exists() && root.child('rulesConfig').child('legacyClients').val() !== false))))",
-        ".validate": "(data.child('otpMode').val() != 'server' || newData.child('otpMode').val() == 'server') && (!data.child('customerUid').exists() || newData.child('customerUid').val() === data.child('customerUid').val()) && (!data.child('customerUid').exists() || !data.child('partnerId').exists() || newData.child('partnerId').val() === data.child('partnerId').val())",
+        ".validate": "(data.child('otpMode').val() != 'server' || newData.child('otpMode').val() == 'server') && (!data.child('customerUid').exists() || newData.child('customerUid').val() === data.child('customerUid').val()) && (!data.child('customerUid').exists() || !data.child('partnerId').exists() || newData.child('partnerId').val() === data.child('partnerId').val()) && (!data.exists() || newData.child('durationMinutes').val() === data.child('durationMinutes').val())",
         "customerUid": {
           ".validate": "newData.isString() && newData.val().length <= 128 && (data.exists() || !root.child('orders').child($orderId).exists())"
         },

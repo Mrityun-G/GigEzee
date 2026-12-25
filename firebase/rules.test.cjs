@@ -107,6 +107,10 @@ const adminPut = async (path, value) => {
   check('order: its partner updates it (accept, location)', await can(() => update(ref(pa.db, 'orders/o1'), { currentStep: 2, partnerLat: 12.9, partnerLng: 77.5 })));
   check("order: the customer's uid can't be changed or removed", !(await can(() => update(ref(pa.db, 'orders/o1'), { customerUid: pa.uid }))) && !(await can(() => remove(ref(c1.db, 'orders/o1/customerUid')))));
   check("order: it can't be moved to another partner", !(await can(() => update(ref(c1.db, 'orders/o1'), { partnerId: 'pB' }))));
+  check('order: hours cannot be added to an order booked without them', !(await can(() => update(ref(c1.db, 'orders/o1'), { durationMinutes: 480 }))));
+  check('order: the customer books two hours', await can(() => set(ref(c1.db, 'orders/o3'), { ...order, orderId: 'o3', durationMinutes: 120, safetyPin: '1' })));
+  check("order: ...the booked hours can't be raised or removed", !(await can(() => update(ref(c1.db, 'orders/o3'), { durationMinutes: 480 }))) && !(await can(() => remove(ref(c1.db, 'orders/o3/durationMinutes')))));
+  check('order: ...and its partner still updates the job', await can(() => update(ref(pa.db, 'orders/o3'), { currentStep: 3, bookingStatus: 'ACCEPTED' })));
   check('order: a javascript: photo link is refused', !(await can(() => update(ref(pa.db, 'orders/o1'), { repairPhotoUrl: 'javascript:alert(1)' }))));
   check('order: ...and on an extra part', !(await can(() => set(ref(pa.db, 'orders/o1/extraCharges/x1'), { item: 'Valve', amount: 100, photoUrl: 'javascript:alert(1)' }))));
   check('order: a hosted photo link is accepted', await can(() => update(ref(pa.db, 'orders/o1'), { repairPhotoUrl: 'https://api.example.com/photos/1' })));
