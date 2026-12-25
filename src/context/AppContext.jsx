@@ -49,6 +49,8 @@ import { PORTAL } from '../lib/portal';
 import { chooseGoogleAccount, forgetGoogleAccount, isAndroidApp } from '../lib/nativeGoogle';
 import { locationBlockedMessage } from '../lib/geo';
 import { useCustomerLocation } from '../lib/useCustomerLocation';
+import { canShareInBackground, shareInBackground, stopLeftoverSharing } from '../lib/backgroundLocation';
+import { translateText } from '../lib/translations';
 import { EVENTS, startAnalytics, track, trackScreen } from '../lib/analytics';
 import { setErrorScreen, startErrorTracking } from '../lib/errorTracking';
 
@@ -1292,7 +1294,8 @@ const hasLiveRequest = Boolean(
   const [isSharingLocation, setIsSharingLocation] =
     useState(false);
 
-  const geoWatchIdRef = useRef(null);
+  // Ends the GPS sharing that is running; null when there is none
+  const stopGpsRef = useRef(null);
 
   // The order the partner's GPS is being written under
   const sharingOrderIdRef = useRef(null);
@@ -1328,14 +1331,12 @@ const hasLiveRequest = Boolean(
   }, [activeOrder.orderId, authUser?.uid]);
 
 
-  // Stop GPS watch on unmount
+  // Stop GPS sharing on unmount
   useEffect(() => {
+    if (PORTAL === 'partner') stopLeftoverSharing();
+
     return () => {
-      if (geoWatchIdRef.current != null) {
-        navigator.geolocation?.clearWatch(
-          geoWatchIdRef.current
-        );
-      }
+      stopGpsRef.current?.();
     };
   }, []);
 
@@ -1359,6 +1360,60 @@ const hasLiveRequest = Boolean(
 
     if (!orderId) {
       showToast('Live GPS is shared with the customer of an active job.');
+      return;
+    }
+
+    const markStopped = () => {
+      stopGpsRef.current = null;
+      sharingOrderIdRef.current = null;
+      setIsSharingLocation(false);
+    };
+
+    const showLocationError = (code, message) => {
+      const messages = {
+        1: locationBlockedMessage(
+          'Location is blocked. Allow location for this site in your browser (and turn on Windows location services), then tap Start again.'
+        ),
+        2: 'Your location is unavailable right now. Check that device location is turned on.',
+        3: 'Getting your location timed out. Please tap Start again.'
+      };
+
+      showToast(messages[code] || `Location error: ${message}`, 6000);
+    };
+
+    const sharingStarted = (stop) => {
+      stopGpsRef.current = stop;
+      sharingOrderIdRef.current = orderId;
+
+      setIsSharingLocation(true);
+
+      showToast(
+        'Sharing your live location with the customer.'
+      );
+    };
+
+    if (canShareInBackground()) {
+      const say = (text) => translateText(text, language) ?? text;
+
+      sharingStarted(
+        shareInBackground({
+          url: `${ref(db, `liveLocations/${toDbKey(orderId)}`)}.json`,
+          getToken: (fresh) => auth.currentUser.getIdToken(fresh),
+          notification: {
+            title: say('Sharing your live location'),
+            text: say('The customer can see where you are until you arrive.'),
+            stopLabel: say('Stop sharing')
+          },
+          onError: (code) => {
+            markStopped();
+            showLocationError(code === 'BLOCKED' ? 1 : 2);
+          },
+          onStopped: () => {
+            markStopped();
+            showToast('Stopped sharing live location.');
+          }
+        })
+      );
       return;
     }
 
@@ -1390,25 +1445,11 @@ const hasLiveRequest = Boolean(
         },
 
         (err) => {
-          const messages = {
-            1: locationBlockedMessage(
-              'Location is blocked. Allow location for this site in your browser (and turn on Windows location services), then tap Start again.'
-            ),
-            2: 'Your location is unavailable right now. Check that device location is turned on.',
-            3: 'Getting your location timed out. Please tap Start again.'
-          };
-
-          showToast(
-            messages[err.code] ||
-            `Location error: ${err.message}`,
-            6000
-          );
+          showLocationError(err.code, err.message);
 
           // Stop the watch too, or it keeps running while the UI shows stopped
           navigator.geolocation.clearWatch(watchId);
-          geoWatchIdRef.current = null;
-          sharingOrderIdRef.current = null;
-          setIsSharingLocation(false);
+          markStopped();
         },
 
         {
@@ -1418,25 +1459,15 @@ const hasLiveRequest = Boolean(
         }
       );
 
-    geoWatchIdRef.current = watchId;
-    sharingOrderIdRef.current = orderId;
-
-    setIsSharingLocation(true);
-
-    showToast(
-      'Sharing your live location with the customer.'
-    );
+    sharingStarted(() => navigator.geolocation.clearWatch(watchId));
   };
 
 
   const stopSharingLocation = ({ quiet = false } = {}) => {
-    if (geoWatchIdRef.current != null) {
-      navigator.geolocation.clearWatch(
-        geoWatchIdRef.current
-      );
-
-      geoWatchIdRef.current = null;
-    }
+    // In the Android app this also removes the shared position, after any
+    // position still being sent
+    const stopped = stopGpsRef.current?.();
+    stopGpsRef.current = null;
 
     setIsSharingLocation(false);
 
@@ -1452,12 +1483,15 @@ const hasLiveRequest = Boolean(
       db &&
       orderId
     ) {
-      remove(
-        ref(
-          db,
-          `liveLocations/${toDbKey(orderId)}`
-        )
-      );
+      const sharedAt = ref(db, `liveLocations/${toDbKey(orderId)}`);
+
+      // Again from here, in case the phone was offline just now; not if
+      // sharing was started again meanwhile
+      Promise.resolve(stopped).then(() => {
+        if (sharingOrderIdRef.current !== orderId) return remove(sharedAt);
+      }).catch((error) => {
+        console.warn('Could not remove the shared location:', error.message);
+      });
     }
 
     if (!quiet) {
@@ -1538,7 +1572,7 @@ const hasLiveRequest = Boolean(
     if (enRoute && autoSharedOrderRef.current !== activeOrder.orderId) {
       autoSharedOrderRef.current = activeOrder.orderId;
 
-      if (geoWatchIdRef.current == null) {
+      if (!stopGpsRef.current) {
         startSharingLocation();
       }
     }
@@ -3209,6 +3243,8 @@ const signIn = async (
   // =========================================================
 
   const logout = async () => {
+
+    if (stopGpsRef.current) stopSharingLocation({ quiet: true });
 
     if (
       isFirebaseConfigured &&
