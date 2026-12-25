@@ -192,11 +192,11 @@ CONTENT = {
     "faq": [
         {
             "q": "How do I book a helper?",
-            "a": 'From the Home screen, tap the job you need. Read what it covers, pick a date and time, then send it. Every partner online near you is told at once, and the first to accept is linked to you.'
+            "a": 'On the Home screen, choose the job you need, then a date and time, and tap "Send Request". It goes to every online partner near you, and the first to accept gets the job.'
         },
         {
             "q": "What is the Safety PIN for?",
-            "a": "Each booking generates a 4-digit Safety PIN. Share it with your helper only after they arrive, to confirm you are handing over access to the verified person."
+            "a": "Each booking has a 6-digit arrival code. Share it only when your partner is at your door. When the work is done, a second 6-digit code confirms you are happy with it."
         },
         {
             "q": "How do I cancel or reschedule a booking?",
@@ -208,7 +208,7 @@ CONTENT = {
         },
         {
             "q": "As a partner, how much do I earn from a job?",
-            "a": "Each job shows what you would earn before you accept it. GigEzee keeps a {commission_percent}% commission on the job price, and every extra part you add is passed to you in full. The ₹{trust_fee} trust fee is paid by the customer, not you. Your share of each paid job joins your balance in Earnings → Payouts, and you withdraw it whenever you like."
+            "a": "Each job has a fixed GigEzee price. GigEzee keeps a {commission_percent}% commission on the job price, and every extra part you add is passed to you in full. The ₹{trust_fee} trust fee is paid by the customer, not you. Your share of each paid job joins your balance in Earnings → Payouts, and you withdraw it whenever you like."
         },
         {
             "q": "How do I rate a helper after service?",
@@ -216,7 +216,7 @@ CONTENT = {
         },
         {
             "q": "How do I become a Service Partner?",
-            "a": "Service Partners have their own account. Log out, open Service Partner Sign Up, and upload your Aadhaar, PAN and Voter ID (use a different email from your member account). After you log in, the Partner Dashboard lets you go online and receive nearby job requests."
+            "a": "Service Partners have their own account. Open the GigEzee Partner app, sign up with a different email from your customer account, and upload your Aadhaar, PAN and Voter ID. Then go online to receive jobs near you."
         },
         {
             "q": "Is my personal information safe?",
