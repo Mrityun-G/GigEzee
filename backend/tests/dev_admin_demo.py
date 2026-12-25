@@ -507,12 +507,23 @@ with Session() as db:
         duration_minutes=None, booked_for=None,
     )
 
+# ---------- Google Cloud costs, as BigQuery would answer ----------
+from app import cloud_spending
+from fake_bigquery import FakeBigQuery, cost_row
+
+trial_day = cloud_spending.TRIAL_STARTED
+cloud_spending.connect = lambda: (FakeBigQuery(rows=[
+    cost_row(day, service, cost)
+    for day in (trial_day + timedelta(days=n) for n in range(max((datetime.now().date() - trial_day).days, 0) + 1))
+    for service, cost in (("Cloud Run Admin API", 121.4), ("Cloud SQL", 38.75), ("Artifact Registry", 4.2), ("Networking", 1.1))
+]), "demo")
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.routers import (
     admin_core, admin_dashboard, admin_disputes, admin_evidence, admin_finance, admin_insight,
     admin_job_requests, admin_jobs,
-    admin_money, admin_ops, admin_people, app_config as config_r, diagnosis as diagnosis_r,
+    admin_money, admin_ops, admin_people, admin_spending, app_config as config_r, diagnosis as diagnosis_r,
     emergency as emergency_r, escalations as esc_r, jobs as jobs_r, partner as partner_r,
     payouts as payouts_r, photo as photo_r, service as service_r,
 )
@@ -522,7 +533,7 @@ api.add_middleware(CORSMiddleware, allow_origin_regex=r"^https?://(localhost|127
                    allow_methods=["*"], allow_headers=["*"], expose_headers=["Content-Disposition", "X-Report-Rows"])
 
 for router in (admin_core, admin_people, admin_ops, admin_money, admin_insight, admin_jobs, admin_evidence,
-               admin_finance, admin_disputes, admin_dashboard, admin_job_requests, jobs_r, esc_r, payouts_r,
+               admin_finance, admin_disputes, admin_dashboard, admin_job_requests, admin_spending, jobs_r, esc_r, payouts_r,
                config_r, service_r, emergency_r, partner_r, photo_r, diagnosis_r):
     api.include_router(router.router)
 

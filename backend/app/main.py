@@ -63,6 +63,7 @@ from app.routers.emergency import router as emergency_router
 from app.routers.booking_sync import router as booking_sync_router
 from app.routers.job_requests import router as job_requests_router
 from app.routers.admin_job_requests import router as admin_job_requests_router
+from app.routers.admin_spending import router as admin_spending_router
 from app.routers.payment import router as payment_router
 from app.routers.payouts import router as payouts_router
 from app.routers.escalations import router as escalations_router
@@ -179,6 +180,7 @@ app.include_router(admin_finance_router)
 app.include_router(admin_disputes_router)
 app.include_router(admin_dashboard_router)
 app.include_router(admin_job_requests_router)
+app.include_router(admin_spending_router)
 
 
 # Create database tables. The marketplace tables come from

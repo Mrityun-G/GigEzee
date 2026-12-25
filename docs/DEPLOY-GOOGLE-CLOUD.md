@@ -230,6 +230,37 @@ budget. The number of checks is well inside Google's free amount.
 Merges to `main` can deploy by themselves from GitHub. See
 [AUTO-DEPLOY.md](AUTO-DEPLOY.md).
 
+## 10. Spending in the admin portal
+
+**Google Cloud Spending** (under More tools) shows the free trial credit used
+and left, the cost each day and month, and what it is spent on. Super Admins,
+Admins and Finance Admins can open it. Set it up once, after the change that
+added it is live:
+
+1. In Cloud Shell:
+
+   ```bash
+   cd ~/GigEzee && git checkout main && git pull && bash deploy/gcp/deploy.sh spending
+   ```
+
+2. Open [Billing export](https://console.cloud.google.com/billing/export) and
+   pick your billing account if it asks. On the **BigQuery export** tab, under
+   **Standard usage cost**, click **Edit settings**, choose the project
+   `gigezee-518310` and the dataset `gigezee_billing`, and click **Save**.
+   Google has no command for this step.
+
+**Do this before 31 January 2027.** Google fills in costs only from the start of
+the month before you switch the export on. Later than that, the credit used
+before then would be missing, and the page says so.
+
+The first figures arrive after a few hours, older ones within 5 days. After that
+they run up to a day behind Google's own page. Google has no way to ask for the
+credit left, so the page subtracts the credit used from the trial's Rs 27,732.
+That amount and the end date are at the top of `backend/app/cloud_spending.py`.
+
+BigQuery's free monthly amount is far more than this uses. The API can read only
+this dataset, which holds costs and no customer data.
+
 ## Troubleshooting
 
 - **`hosting:sites:create` fails with 404 "Requested entity was not

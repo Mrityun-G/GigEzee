@@ -47,7 +47,8 @@ const steps = [
   ['22. Android location tests', process.execPath, ['tests/androidLocation.test.mjs'], root],
   ['23. Automatic location tests', process.execPath, ['tests/autoLocation.test.mjs'], root],
   ['24. Background location tests', process.execPath, ['tests/backgroundLocation.test.mjs'], root],
-  ['25. FAQ translation tests', process.execPath, ['tests/faqTranslations.test.mjs'], root]
+  ['25. FAQ translation tests', process.execPath, ['tests/faqTranslations.test.mjs'], root],
+  ['26. Google Cloud spending tests', python, ['-W', 'ignore', 'tests/test_cloud_spending.py'], join(root, 'backend')]
 ];
 
 // The server tests build their own throwaway database, but a few settings
