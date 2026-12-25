@@ -403,17 +403,64 @@ as_user("cust-b")
 r = client.get(f"/partners/{IDS['partner_off']}/contact")
 check("a stranger can't read an offline partner's phone number", r.status_code in (403, 404), f"{r.status_code} {r.text}")
 r = client.get(f"/partners/{IDS['partner_b']}/contact")
-check("a customer booking an available partner gets their number", r.status_code == 200 and r.json().get("phone"), r.text)
+check("a stranger can't read an online partner's phone number either", r.status_code == 403, f"{r.status_code} {r.text}")
+CONTACT = f"/partners/{IDS['partner_b']}/contact"
+for claimed in ("PENDING", "ACCEPTED", "COMPLETED", "CANCELLED"):
+    sync("cust-b", sync_payload("ord-phone", IDS["cust_b"], IDS["partner_b"], booking_status=claimed, current_step=3))
+    r = client.get(CONTACT)
+    check(f"a booking the customer says is {claimed} doesn't reveal it", r.status_code == 403, f"{r.status_code} {r.text}")
+r = sync("cust-b", sync_payload("ord-phone2", IDS["cust_b"], IDS["partner_b"]))
+sync("partner-b", sync_payload("ord-phone2", IDS["cust_b"], IDS["partner_b"], booking_status="ACCEPTED", current_step=3))
+as_user("cust-b")
+r = client.get(CONTACT)
+check("once the partner accepts, the customer gets their number", r.status_code == 200 and r.json().get("phone"), f"{r.status_code} {r.text}")
+sync("cust-a", sync_payload("ord-A9", IDS["cust_a"], IDS["partner_a"]))
+sync("partner-a", sync_payload("ord-A9", IDS["cust_a"], IDS["partner_a"], booking_status="ACCEPTED", current_step=3))
 as_user("cust-a")
 db.query(Partner).filter(Partner.id == partner_a.id).update({"is_online": False})
 db.commit()
 r = client.get(f"/partners/{IDS['partner_a']}/contact")
-check("a customer with a booking keeps their partner's number", r.status_code == 200, f"{r.status_code} {r.text}")
+check("a customer with an accepted job keeps their partner's number", r.status_code == 200, f"{r.status_code} {r.text}")
 as_user("partner-b")
 r = client.get(f"/partners/{IDS['partner_a']}/contact")
 check("another partner can't read a partner's phone number", r.status_code in (403, 404), f"{r.status_code} {r.text}")
 db.query(Partner).filter(Partner.id == partner_a.id).update({"is_online": True})
 db.commit()
+
+print("\n--- care hours are fixed with the price ---")
+care = db.query(Service).filter(Service.is_active.is_(True), Service.tag.ilike("care")).first()
+db.add(PartnerService(partner_id=partner_b.id, service_id=care.id, is_active=True, experience_years=3))
+db.commit()
+LIVE_WRITES = []
+_write_live = lifecycle.write_live_order
+lifecycle.write_live_order = lambda order_id, fields: LIVE_WRITES.append((order_id, fields)) or True
+hourly = float(care.price) * 60 / (care.duration_minutes or 60)
+
+
+def care_payload(order_id, minutes, **extra):
+    return sync_payload(order_id, IDS["cust_b"], IDS["partner_b"], total=round(hourly * 2) + TRUST_FEE,
+                        service_id=str(care.id), duration_minutes=minutes, **extra)
+
+
+r = sync("cust-b", care_payload("ord-care0", 480))
+check("eight hours at the price of two are refused", r.status_code == 409, f"{r.status_code} {r.text}")
+r = sync("cust-b", care_payload("ord-care", 120))
+check("two hours at the price of two are booked", r.status_code == 200, f"{r.status_code} {r.text}")
+check("...with nothing to correct on the live order", LIVE_WRITES == [], LIVE_WRITES)
+for uid, extra in (("cust-b", {}), ("partner-b", {"booking_status": "ACCEPTED", "current_step": 3})):
+    LIVE_WRITES.clear()
+    r = sync(uid, care_payload("ord-care", 480, **extra))
+    check(f"raising the hours later changes nothing ({uid})",
+          r.status_code == 200 and booking_of("ord-care")[1].duration_minutes == 120, f"{r.status_code} {r.text}")
+    check("...and the live order gets the booked hours back",
+          LIVE_WRITES == [("ord-care", {"durationMinutes": 120})], LIVE_WRITES)
+sync("cust-b", sync_payload("ord-care2", IDS["cust_b"], IDS["partner_b"], service_id=str(care.id),
+                            total=float(care.price) + TRUST_FEE))
+sync("cust-b", sync_payload("ord-care2", IDS["cust_b"], IDS["partner_b"], service_id=str(care.id),
+                            total=float(care.price) + TRUST_FEE, duration_minutes=720))
+check("hours can't be added to a booking made without them",
+      booking_of("ord-care2")[1] is not None and booking_of("ord-care2")[1].duration_minutes is None)
+lifecycle.write_live_order = _write_live
 
 # =============================================================== 1. SWEEPS
 PUBLIC = {
