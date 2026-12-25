@@ -45,7 +45,8 @@ const steps = [
   ['20. Job list tests', process.execPath, ['tests/jobs.test.mjs'], root],
   ['21. Map and address search tests', process.execPath, ['tests/maps.test.mjs'], root],
   ['22. Android location tests', process.execPath, ['tests/androidLocation.test.mjs'], root],
-  ['23. Automatic location tests', process.execPath, ['tests/autoLocation.test.mjs'], root]
+  ['23. Automatic location tests', process.execPath, ['tests/autoLocation.test.mjs'], root],
+  ['24. FAQ translation tests', process.execPath, ['tests/faqTranslations.test.mjs'], root]
 ];
 
 // The server tests build their own throwaway database, but a few settings
