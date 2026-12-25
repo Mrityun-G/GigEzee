@@ -12,6 +12,7 @@ const { translateText } = await import('../src/lib/translations.js');
 const QUESTIONS = [
   'How do I book a helper?',
   'What is the Safety PIN for?',
+  'How do I cancel or reschedule a booking?',
   'As a partner, how much do I earn from a job?',
   'How do I become a Service Partner?'
 ];
@@ -56,7 +57,7 @@ t('each answer is translated into Tamil and Kannada', () => {
 });
 
 t('the earnings answer stays translated when staff change the fees', () => {
-  const answer = withFees(answerIn(backend, QUESTIONS[2]), 12.5, 35);
+  const answer = withFees(answerIn(backend, 'As a partner, how much do I earn from a job?'), 12.5, 35);
 
   for (const language of ['ta', 'kn']) {
     const shown = translateText(answer, language);
