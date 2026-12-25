@@ -1,7 +1,7 @@
 import { lazy } from 'react';
 import { loadOrReload } from '../../lib/chunkReload';
 import {
-  Activity, BadgeCheck, Bell, BookOpenCheck, CalendarCheck, Camera, ClipboardCheck, Database,
+  Activity, BadgeCheck, Bell, BookOpenCheck, CalendarCheck, Camera, ClipboardCheck, Cloud, Database,
   FileDown, FileSearch, Gift, Gauge, IndianRupee, KeyRound, LayoutDashboard, LifeBuoy, MapPin, MessageSquareWarning,
   ReceiptText, RotateCcw, ScrollText, Settings, ShieldAlert, ShieldCheck, Siren, Sparkles, Star, UserCheck, UserSearch, Users, Wallet, Wrench
 } from 'lucide-react';
@@ -44,6 +44,7 @@ export const SECTIONS = [
   { id: 'security', group: 'more', number: '', title: 'Security Events', description: 'Forged payments, refused sign-ins, probing, floods', icon: ShieldAlert, permission: 'audit', component: section(() => import('./SecurityEvents')) },
   { id: 'overview', group: 'more', number: '', title: 'Analytics Overview', description: 'KPIs, charts, live activity', icon: LayoutDashboard, component: section(() => import('./Overview')) },
   { id: 'finance', group: 'more', number: '', title: 'Finance Overview', description: 'Payments, commissions, payout states', icon: IndianRupee, component: section(() => import('./Finance')) },
+  { id: 'cloud-spending', group: 'more', number: '', title: 'Google Cloud Spending', description: 'Trial credit used and left, and daily costs', icon: Cloud, permission: 'finance', component: section(() => import('./CloudSpending')) },
   { id: 'trust', group: 'more', number: '', title: 'Trust & Safety', description: 'Strikes, escalations, suspensions', icon: ShieldCheck, component: section(() => import('./TrustSafety')) },
   { id: 'emergencies', group: 'more', number: '', title: 'Emergencies', description: 'Emergency requests and escalation', icon: Siren, component: section(() => import('./Emergencies')) },
   { id: 'support', group: 'more', number: '', title: 'Support Center', description: 'Tickets, customer communications', icon: LifeBuoy, component: section(() => import('./Support')) },

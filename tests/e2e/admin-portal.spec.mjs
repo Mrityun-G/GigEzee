@@ -76,6 +76,16 @@ test.describe('Scenario E: staff investigate a booking', () => {
     expect((await (await tile).allHeaders()).referer).toBe(OWNER_PORTAL);
   });
 
+  test('the Super Admin sees what Google Cloud costs and the credit left', async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto(OWNER_PORTAL);
+    await page.getByRole('link', { name: 'Google Cloud Spending' }).click();
+    await expect(page.getByText('Credit left')).toBeVisible();
+    await expect(page.getByText('of ₹27,732', { exact: true })).toBeVisible();
+    await expect(page.getByText('Cloud SQL')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
   test('staff see who has no phone number and remind them', async ({ page }) => {
     const errors = watchErrors(page);
     await page.goto(`${OWNER_PORTAL}#/notifications`);

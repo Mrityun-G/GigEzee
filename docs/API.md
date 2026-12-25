@@ -92,6 +92,7 @@ Code errors carry a `code`: `WRONG_CODE` (with tries left), `EXPIRED`,
 | Method | Path | Permission | What |
 |---|---|---|---|
 | GET | `/admin/dashboard?days=30` | any staff | People, bookings, money, complaints, daily/weekly/monthly revenue, categories, partner performance, recent payments and activity. |
+| GET | `/admin/cloud-spending` | finance | Free trial credit used and left, Google Cloud cost by day, month and service. `status` is `ready`, `waiting` (no costs from Google yet) or `not_set_up`. |
 | GET | `/admin/reports` and `/admin/reports/{kind}?format=csv|xlsx&from&to` | export | New kinds: `transactions`, `refunds`, `ledger`, `revenue_daily`, `revenue_monthly`, `revenue_annual`, `service_earnings`, `partner_performance`, `customer_growth`, `booking_rates`, `verification`, `evidence`, `disputes`. |
 | GET / PUT | `/admin/platform-settings` | any staff / settings | Code lifetime, tries, codes per hour, require server codes, evidence minimums and retention, refund window, payout approval, idle sign-out (Super Admin), SMS and email switches. PUT body `{"values": {key: number}}`; one bad value saves nothing. |
 | GET | `/admin/integrity` | any staff | Cross-checks bookings, payments, ledger, refunds and payouts. |

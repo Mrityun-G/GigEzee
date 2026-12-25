@@ -128,8 +128,9 @@ pixels up. On a phone the sidebar folds into a menu button.
 Permissions · 18. Audit Logs · 19. Platform Settings
 
 **More tools** keeps the earlier dashboard's pages: Analytics Overview,
-Finance Overview, Trust & Safety, Emergencies, Support Center, Locations,
-AI Management, Marketing & Rewards, Data Integrity, Database Explorer and
+Finance Overview, Google Cloud Spending
+([setup](DEPLOY-GOOGLE-CLOUD.md#10-spending-in-the-admin-portal)), Trust &
+Safety, Emergencies, Support Center, Locations, AI Management, Marketing & Rewards, Data Integrity, Database Explorer and
 System Monitoring.
 
 ## 8. Partner Requests

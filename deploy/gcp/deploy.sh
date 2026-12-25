@@ -8,7 +8,8 @@
 #   bash deploy/gcp/deploy.sh backup     # daily database backup job
 #   bash deploy/gcp/deploy.sh frontend   # customer app + admin portal on Firebase Hosting
 #   bash deploy/gcp/deploy.sh alerts     # emails when the API is down or costs grow
-#   bash deploy/gcp/deploy.sh all        # all of the above, in that order
+#   bash deploy/gcp/deploy.sh spending   # once: show costs and trial credit in the admin portal
+#   bash deploy/gcp/deploy.sh all        # everything above except spending, in that order
 #
 # Google Maps instead of OpenStreetMap (docs/GOOGLE-MAPS.md):
 #   bash deploy/gcp/deploy.sh maps       # once: make a limited key, then publish the websites with it
@@ -87,6 +88,7 @@ GITHUB_REPO_ID="1397049778"    # Mrityun-G/GigEzee; stays the same if it's renam
 GITHUB_POOL="github"           # these two names are also in .github/workflows/deploy.yml
 GITHUB_PROVIDER="gigezee"
 MAPS_KEY="gigezee-maps"
+BILLING_DATASET="gigezee_billing"   # also in backend/app/cloud_spending.py
 FIREBASE_TOOLS="firebase-tools@14.27.0"
 use_region() { REGION="$1"; IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}/api"; }
 use_region "$REGION"
@@ -577,6 +579,41 @@ budget() {  # budget CHANNELS
 }
 
 # --------------------------------------------------------------------------
+# Costs and trial credit in the admin portal (backend/app/cloud_spending.py)
+# --------------------------------------------------------------------------
+spending() {
+  say "Turning on BigQuery"
+  gc services enable bigquery.googleapis.com
+
+  # In the US on purpose: only there (and in the EU) does Google also fill in
+  # the costs since the start of last month. It holds costs, no customer data.
+  say "A place for Google to put the costs"
+  local bq=(bq --headless --quiet --project_id "$PROJECT_ID" --location US)
+  retry "${bq[@]}" mk --force --dataset \
+    --description "Google Cloud costs, written by Google's billing export" "${PROJECT_ID}:${BILLING_DATASET}"
+
+  # The API may read this one dataset and run queries, nothing else
+  say "Letting the API read them"
+  retry "${bq[@]}" query --use_legacy_sql=false \
+    "GRANT \`roles/bigquery.dataViewer\` ON SCHEMA \`${PROJECT_ID}.${BILLING_DATASET}\` TO 'serviceAccount:${API_SA}'" >/dev/null
+  gc projects add-iam-policy-binding "$PROJECT_ID" \
+    --member "serviceAccount:$API_SA" --role roles/bigquery.jobUser --condition None >/dev/null
+
+  cat <<MSG
+
+Almost done. Google only lets you switch on the export by hand:
+  1. Open https://console.cloud.google.com/billing/export and pick your
+     billing account if it asks.
+  2. On the "BigQuery export" tab, under "Standard usage cost", click
+     "Edit settings".
+  3. Project: ${PROJECT_ID}. Dataset: ${BILLING_DATASET}. Click Save.
+
+The first costs show in the admin portal after a few hours, under
+"Google Cloud Spending". Older ones can take up to 5 days.
+MSG
+}
+
+# --------------------------------------------------------------------------
 # Moving the database from Supabase to Cloud SQL
 # --------------------------------------------------------------------------
 db_connection_name() { echo "${PROJECT_ID}:${DB_REGION}:${DB_INSTANCE}"; }
@@ -1001,7 +1038,7 @@ ci_websites() {  # run by .github/workflows/deploy.yml, after npm ci
 }
 
 case "${1:-}" in
-  setup|secrets|backend|backup|frontend|alerts|maps|database) "$1" ;;
+  setup|secrets|backend|backup|frontend|alerts|spending|maps|database) "$1" ;;
   copy-db) copy_db ;;
   switch-db) switch_db ;;
   retire-old) retire_old ;;
@@ -1011,5 +1048,5 @@ case "${1:-}" in
   ci-api) ci_api ;;
   ci-websites) ci_websites ;;
   all) setup; secrets; backend; backup; frontend; alerts ;;
-  *) sed -n '2,35p' "$0"; exit 1 ;;
+  *) sed -n '2,36p' "$0"; exit 1 ;;
 esac
