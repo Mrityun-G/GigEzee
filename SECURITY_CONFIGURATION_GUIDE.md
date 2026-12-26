@@ -28,7 +28,8 @@ This guide documents all security-related configuration options for the GigEzee 
 | `GIGEZEE_ENV` | Must be `production` | Yes |
 | `ALLOWED_ORIGINS` | Comma-separated HTTPS origins | Yes |
 | `ANTHROPIC_API_KEY` | Claude API key for AI diagnosis | Yes |
-| `GNANI_API_KEY` | Speech-to-text API key | If voice enabled |
+| `SARVAM_API_KEY` | Speech-to-text API key | If voice enabled |
+| `GNANI_API_KEY` | Older speech-to-text API key, used only without `SARVAM_API_KEY` | No |
 | `TWILIO_AUTH_TOKEN` | Twilio webhook validation | If IVR enabled |
 | `IVR_PUBLIC_URL` | Public backend URL for IVR | If IVR enabled |
 | `FIREBASE_SERVICE_ACCOUNT` | Service account JSON (or file) | If phone booking enabled |

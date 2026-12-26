@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { auth } from './firebase';
 import {
   recordAndTranscribe,
   recordingSupported,
-  serverSpeechAvailable
+  serverSpeech,
+  stopPreferringServer
 } from './recordedSpeech';
 
 // Browser speech recognition language for each app language
@@ -20,16 +22,15 @@ export const speechSupported = () =>
  * Dictation into a text field, in the member's own language.
  *
  * Built for members who find typing hard - an older person describing a
- * fault is far more likely to say it than type it. Speech is recognised
- * by the browser, so it costs nothing per use and works offline on most
- * Android phones.
+ * fault is far more likely to say it than type it.
  *
  * `onFinal` is handed each finished phrase so the caller can append it;
  * `interim` is the words still being spoken, to show while they talk.
  *
- * Where the browser cannot listen — Android WebView has no
- * SpeechRecognition, which is every install of the packaged app — it
- * records a clip instead and has the backend transcribe it. Same
+ * With Sarvam set up on the server, a clip is recorded and the backend
+ * transcribes it. The browser's own recognition is used instead when the
+ * server doesn't prefer that, when nobody is signed in (the server only
+ * transcribes for members), or after the speech service has failed. Same
  * interface either way, so callers don't branch; `mode` says which is in
  * use, since the recorded path has no interim words and the caller may
  * want to say "listening…" rather than show nothing.
@@ -39,12 +40,18 @@ export const useSpeechInput = ({ language = 'en', onFinal, onError }) => {
   const [interim, setInterim] = useState('');
   const [transcribing, setTranscribing] = useState(false);
 
-  // 'live' while the browser can hear directly, 'recorded' once we know
-  // the server fallback is there, '' while neither is available
-  const [mode, setMode] = useState(speechSupported() ? 'live' : '');
+  const [server, setServer] = useState({ available: false, preferred: false });
+
+  // 'recorded' when the server does the listening, 'live' when the browser
+  // does, '' while neither is available
+  const mode = speechSupported()
+    ? (server.preferred && auth?.currentUser ? 'recorded' : 'live')
+    : (server.available ? 'recorded' : '');
 
   const recognitionRef = useRef(null);
   const recordingRef = useRef(null);
+  const startingRef = useRef(false);
+  const closedRef = useRef(false);
 
   // Keep the latest callbacks without restarting recognition
   const finalRef = useRef(onFinal);
@@ -53,17 +60,16 @@ export const useSpeechInput = ({ language = 'en', onFinal, onError }) => {
   finalRef.current = onFinal;
   errorRef.current = onError;
 
-  // Ask once whether the server can transcribe, so a device without
-  // browser speech still gets a mic if the fallback is configured
+  // Ask once what the server can do
   useEffect(() => {
-    if (speechSupported() || !recordingSupported()) {
-      return;
+    if (!recordingSupported()) {
+      return undefined;
     }
 
     let cancelled = false;
 
-    serverSpeechAvailable().then((available) => {
-      if (!cancelled && available) setMode('recorded');
+    serverSpeech().then((offered) => {
+      if (!cancelled) setServer(offered);
     });
 
     return () => {
@@ -72,15 +78,17 @@ export const useSpeechInput = ({ language = 'en', onFinal, onError }) => {
   }, []);
 
   // Stop the microphone if the screen closes mid-sentence
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    closedRef.current = false;
+
+    return () => {
+      closedRef.current = true;
       recognitionRef.current?.abort?.();
       recognitionRef.current = null;
       recordingRef.current?.cancel?.();
       recordingRef.current = null;
-    },
-    []
-  );
+    };
+  }, []);
 
   const stop = () => {
     if (recordingRef.current) {
@@ -95,43 +103,64 @@ export const useSpeechInput = ({ language = 'en', onFinal, onError }) => {
     setInterim('');
   };
 
-  // Record a clip and let the backend transcribe it. Used where the
-  // browser has no speech recognition of its own.
-  const startRecording = async () => {
-    if (mode !== 'recorded') {
-      errorRef.current?.(
-        'Voice typing is not available on this device. You can still type.'
-      );
-      return;
+  // Stop, and hand back the words still on their way instead of passing
+  // them to onFinal. For a caller about to use what was said.
+  const takeWords = async () => {
+    const recording = recordingRef.current;
+
+    if (!recording) {
+      stop();
+      return '';
     }
 
+    recording.taken = true;
+    recording.stop();
+    return recording.done.catch(() => '');
+  };
+
+  // Record a clip and let the backend transcribe it
+  const startRecording = async () => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+
+    let recording = null;
+
     try {
-      const recording = await recordAndTranscribe({ language });
+      recording = await recordAndTranscribe({
+        language,
+        onSending: () => setTranscribing(true)
+      });
+
+      // The screen closed while the phone was asking about the microphone
+      if (closedRef.current) {
+        recording.cancel();
+        return;
+      }
 
       recordingRef.current = recording;
+      startingRef.current = false;
       setListening(true);
       setInterim('');
 
-      const transcript = await (async () => {
-        try {
-          setTranscribing(false);
-          return await recording.done;
-        } finally {
-          setTranscribing(false);
-        }
-      })();
+      const transcript = await recording.done;
 
-      recordingRef.current = null;
-      setListening(false);
-
-      if (transcript) {
+      if (transcript && !recording.taken) {
         finalRef.current?.(transcript);
       }
     } catch (error) {
+      // The speech service is down or out of credit: the next tap uses the
+      // browser's own recognition, where there is one
+      if (error.status === 503) setServer(stopPreferringServer());
+
+      if (!recording?.taken) {
+        errorRef.current?.(error.message || 'Voice typing failed. Please type instead.');
+      }
+    } finally {
+      startingRef.current = false;
       recordingRef.current = null;
       setListening(false);
+      setTranscribing(false);
       setInterim('');
-      errorRef.current?.(error.message || 'Voice typing failed. Please type instead.');
     }
   };
 
@@ -141,11 +170,18 @@ export const useSpeechInput = ({ language = 'en', onFinal, onError }) => {
       return;
     }
 
+    if (mode === 'recorded') {
+      startRecording();
+      return;
+    }
+
     const SpeechRecognition =
       window.SpeechRecognition || window.webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      startRecording();
+      errorRef.current?.(
+        'Voice typing is not available on this device. You can still type.'
+      );
       return;
     }
 
@@ -218,6 +254,7 @@ export const useSpeechInput = ({ language = 'en', onFinal, onError }) => {
     mode,
     start,
     stop,
+    takeWords,
     // True when a mic is worth showing at all, by either route
     supported: mode !== ''
   };

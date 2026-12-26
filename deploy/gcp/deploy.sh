@@ -14,6 +14,9 @@
 # Google Maps instead of OpenStreetMap (docs/GOOGLE-MAPS.md):
 #   bash deploy/gcp/deploy.sh maps       # once: make a limited key, then publish the websites with it
 #
+# Sarvam speech-to-text (docs/SPEECH-TO-TEXT.md):
+#   bash deploy/gcp/deploy.sh sarvam     # asks for the API key, checks it, then switches the live API to it
+#
 # Deploying by itself when a change is merged (docs/AUTO-DEPLOY.md):
 #   bash deploy/gcp/deploy.sh auto-deploy  # once, after switch-db: let GitHub deploy
 #
@@ -364,6 +367,58 @@ maps() {
 
   echo "Google Maps can take 5 minutes to accept a new key. Until then the sites keep using OpenStreetMap."
   echo "Next, set the daily limits in docs/GOOGLE-MAPS.md."
+}
+
+sarvam() {
+  # The region comes from this file too, so it has to be the real one
+  [ -f "$ENV_FILE" ] || { echo "No $ENV_FILE. Nothing was changed."; exit 1; }
+  gc run services describe "$SERVICE" --region "$REGION" >/dev/null 2>&1 \
+    || { echo "No ${SERVICE} in ${REGION}. Nothing was changed."; exit 1; }
+
+  local key
+  read -rsp "Paste the Sarvam API key and press Enter (it stays hidden): " key || true
+  echo
+  key="$(printf '%s' "$key" | tr -d '[:space:]')"
+  [ -n "$key" ] || { echo "No key was pasted. Nothing was changed."; exit 1; }
+
+  # One second of silence is enough to learn whether the key works
+  say "Asking Sarvam whether the key works"
+  python3 -I -c 'import sys, wave
+with wave.open(sys.argv[1], "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(32000))' "$WORK/silence.wav"
+  # In files, so the key is never in the list of running programs
+  (umask 077; printf 'api-subscription-key: %s' "$key" > "$WORK/sarvam.header"; printf '%s' "$key" > "$WORK/sarvam.key")
+  local answer
+  answer="$(curl -sS --max-time 30 -o "$WORK/sarvam.json" -w '%{http_code}' https://api.sarvam.ai/speech-to-text \
+    -H @"$WORK/sarvam.header" -F model=saaras:v4 -F mode=transcribe -F language_code=en-IN \
+    -F "file=@$WORK/silence.wav;type=audio/wav")" || true
+  case "$answer" in
+    200) echo "  It works." ;;
+    401|403) echo "Sarvam refused that key. Copy it again from dashboard.sarvam.ai. Nothing was changed."; exit 1 ;;
+    402) echo "The key is right, but the Sarvam account has no credit left. Add some, then run this again. Nothing was changed."; exit 1 ;;
+    *) echo "Sarvam answered ${answer:-nothing}. Nothing was changed. Its answer:"; head -c 400 "$WORK/sarvam.json" 2>/dev/null; echo; exit 1 ;;
+  esac
+
+  # Everything but the old key, then the new one
+  (umask 077; { grep -v '^SARVAM_API_KEY=' "$ENV_FILE" || true; } > "$WORK/api.env")
+  printf 'SARVAM_API_KEY=%s\n' "$key" >> "$WORK/api.env"
+  cat "$WORK/api.env" > "$ENV_FILE"
+
+  say "Saving it in Secret Manager"
+  put_secret SARVAM_API_KEY "$WORK/sarvam.key" "$API_SA"
+
+  # The label changes every time, so the API restarts and reads a replaced key
+  say "Giving it to the API"
+  gc run services update "$SERVICE" --region "$REGION" \
+    --update-secrets "SARVAM_API_KEY=$(secret_name SARVAM_API_KEY):latest" \
+    --update-labels "sarvam-key-set=$(date +%s)"
+
+  local url; url="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')"
+  if curl -fsS --max-time 20 "$url/speech/available" | grep -q '"preferred":true'; then
+    say "Done. Voice input now uses Sarvam."
+  else
+    echo "The key is saved, but the API isn't using it yet. Merge the Sarvam change on GitHub and let it deploy."
+  fi
 }
 
 build_websites() {
@@ -1038,7 +1093,7 @@ ci_websites() {  # run by .github/workflows/deploy.yml, after npm ci
 }
 
 case "${1:-}" in
-  setup|secrets|backend|backup|frontend|alerts|spending|maps|database) "$1" ;;
+  setup|secrets|backend|backup|frontend|alerts|spending|maps|sarvam|database) "$1" ;;
   copy-db) copy_db ;;
   switch-db) switch_db ;;
   retire-old) retire_old ;;
@@ -1048,5 +1103,5 @@ case "${1:-}" in
   ci-api) ci_api ;;
   ci-websites) ci_websites ;;
   all) setup; secrets; backend; backup; frontend; alerts ;;
-  *) sed -n '2,36p' "$0"; exit 1 ;;
+  *) sed -n '2,39p' "$0"; exit 1 ;;
 esac

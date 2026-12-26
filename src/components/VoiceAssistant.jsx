@@ -7,12 +7,8 @@ import { useSpeechInput } from '../lib/useSpeechInput';
  * what to do with it (e.g. open the best matching helper) is up to the
  * screen.
  *
- * Listening goes through useSpeechInput, which uses the browser's own
- * recognition where there is any — free, with words appearing as they
- * are spoken — and records a clip for the backend to transcribe where
- * there is none. That second path is what the Android app uses: WebView
- * has no SpeechRecognition, so this button used to do nothing there but
- * tell people to "use Chrome or Edge" inside their own app.
+ * Listening goes through useSpeechInput: a clip transcribed by the server
+ * (Sarvam), or the browser's own recognition where the server isn't set up.
  */
 export const VoiceAssistant = ({ onResult }) => {
   const { showToast, language } = useApp();

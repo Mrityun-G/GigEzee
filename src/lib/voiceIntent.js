@@ -80,17 +80,31 @@ const countMatches = (text, words) =>
  */
 // The words worth boosting when a clip is transcribed by the server.
 // Taken from the lists above so boosting and matching can never drift
-// apart. Multi-word entries and anything with punctuation are dropped by
-// the backend, which only accepts single words.
-export const boostWords = () =>
-  Array.from(
-    new Set(
-      Object.values(SERVICE_KEYWORDS)
-        .flat()
-        .map((word) => word.trim())
-        .filter((word) => word && !word.includes(' ') && !word.includes('/'))
-    )
+// apart. The speech service only takes the first 50, so they are dealt out
+// one service at a time: every service gets its share. Words in a script
+// the speaker isn't using would only waste places.
+const SCRIPTS = { en: /^[a-z-]+$/, ta: /^[a-z\u0B80-\u0BFF-]+$/, kn: /^[a-z\u0C80-\u0CFF-]+$/ };
+
+export const boostWords = (language = 'en') => {
+  const script = SCRIPTS[language] || SCRIPTS.en;
+  const isLatin = (word) => /^[a-z]/.test(word);
+
+  // The speaker's own script first, then English loan words
+  const lists = Object.values(SERVICE_KEYWORDS).map((words) =>
+    words
+      .map((word) => word.trim())
+      .filter((word) => script.test(word))
+      .sort((a, b) => isLatin(a) - isLatin(b))
   );
+
+  const dealt = [];
+
+  for (let i = 0; i < Math.max(...lists.map((list) => list.length)); i += 1) {
+    lists.forEach((list) => list[i] && dealt.push(list[i]));
+  }
+
+  return Array.from(new Set(dealt));
+};
 
 
 export const detectService = (spokenText) => {
