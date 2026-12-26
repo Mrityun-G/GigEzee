@@ -27,7 +27,7 @@ export const speechSupported = () =>
  * `onFinal` is handed each finished phrase so the caller can append it;
  * `interim` is the words still being spoken, to show while they talk.
  *
- * With Sarvam set up on the server, a clip is recorded and the backend
+ * With Azure or Sarvam set up on the server, a clip is recorded and the backend
  * transcribes it. The browser's own recognition is used instead when the
  * server doesn't prefer that, when nobody is signed in (the server only
  * transcribes for members), or after the speech service has failed. Same
@@ -128,6 +128,7 @@ export const useSpeechInput = ({ language = 'en', onFinal, onError }) => {
     try {
       recording = await recordAndTranscribe({
         language,
+        canListen: speechSupported(),
         onSending: () => setTranscribing(true)
       });
 

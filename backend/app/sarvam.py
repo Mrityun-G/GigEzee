@@ -1,9 +1,8 @@
 """
 Speech to text through Sarvam (api.sarvam.ai).
 
-Once SARVAM_API_KEY is set, this is what turns speech into words in the
-app: the phone or browser records a clip, it comes here, and the
-transcript goes back. Until then app/speech_to_text.py uses Gnani.
+Used once SARVAM_API_KEY is set, unless Azure is set up too: then it is
+only asked when Azure fails (see app/speech_to_text.py).
 
 The key never leaves the server. A VITE_ variable would be compiled into
 the JS bundle and the APK for anyone to read.

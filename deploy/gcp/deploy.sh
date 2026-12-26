@@ -14,8 +14,10 @@
 # Google Maps instead of OpenStreetMap (docs/GOOGLE-MAPS.md):
 #   bash deploy/gcp/deploy.sh maps       # once: make a limited key, then publish the websites with it
 #
-# Sarvam speech-to-text (docs/SPEECH-TO-TEXT.md):
-#   bash deploy/gcp/deploy.sh sarvam     # asks for the API key, checks it, then switches the live API to it
+# Speech-to-text (docs/SPEECH-TO-TEXT.md). Each asks for the API key, checks
+# it, then gives it to the live API:
+#   bash deploy/gcp/deploy.sh azure-speech  # Microsoft Azure, free hours each month
+#   bash deploy/gcp/deploy.sh sarvam        # Sarvam, asked only if Azure isn't set up or fails
 #
 # Deploying by itself when a change is merged (docs/AUTO-DEPLOY.md):
 #   bash deploy/gcp/deploy.sh auto-deploy  # once, after switch-db: let GitHub deploy
@@ -369,56 +371,104 @@ maps() {
   echo "Next, set the daily limits in docs/GOOGLE-MAPS.md."
 }
 
-sarvam() {
+# Speech-to-text keys (docs/SPEECH-TO-TEXT.md). Each step asks for the key,
+# checks it with the service, and only then changes anything.
+
+ask_speech_key() {  # ask_speech_key NAME: puts the key in $WORK/speech.key
   # The region comes from this file too, so it has to be the real one
   [ -f "$ENV_FILE" ] || { echo "No $ENV_FILE. Nothing was changed."; exit 1; }
   gc run services describe "$SERVICE" --region "$REGION" >/dev/null 2>&1 \
     || { echo "No ${SERVICE} in ${REGION}. Nothing was changed."; exit 1; }
 
   local key
-  read -rsp "Paste the Sarvam API key and press Enter (it stays hidden): " key || true
+  read -rsp "Paste the $1 key and press Enter (it stays hidden): " key || true
   echo
   key="$(printf '%s' "$key" | tr -d '[:space:]')"
   [ -n "$key" ] || { echo "No key was pasted. Nothing was changed."; exit 1; }
+  # In a file, so the key is never in the list of running programs
+  (umask 077; printf '%s' "$key" > "$WORK/speech.key")
 
   # One second of silence is enough to learn whether the key works
-  say "Asking Sarvam whether the key works"
   python3 -I -c 'import sys, wave
 with wave.open(sys.argv[1], "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(32000))' "$WORK/silence.wav"
-  # In files, so the key is never in the list of running programs
-  (umask 077; printf 'api-subscription-key: %s' "$key" > "$WORK/sarvam.header"; printf '%s' "$key" > "$WORK/sarvam.key")
+  say "Asking $1 whether the key works"
+}
+
+speech_header() {  # speech_header NAME: the key as an HTTP header, in a file
+  (umask 077; { printf '%s: ' "$1"; cat "$WORK/speech.key"; } > "$WORK/speech.header")
+}
+
+save_speech_key() {  # save_speech_key KEY_NAME [SETTING=VALUE]
+  local name="$1" setting="${2:-}" more=()
+  local old="^(${name}${setting:+|${setting%%=*}})="
+
+  # Everything but the old values, then the new ones
+  (umask 077; { grep -vE "$old" "$ENV_FILE" || true; } > "$WORK/api.env")
+  { printf '%s=' "$name"; cat "$WORK/speech.key"; echo; [ -z "$setting" ] || echo "$setting"; } >> "$WORK/api.env"
+  cat "$WORK/api.env" > "$ENV_FILE"
+
+  say "Saving it in Secret Manager"
+  put_secret "$name" "$WORK/speech.key" "$API_SA"
+
+  # The label changes every time, so the API restarts and reads a replaced key
+  say "Giving it to the API"
+  [ -z "$setting" ] || more=(--update-env-vars "$setting")
+  gc run services update "$SERVICE" --region "$REGION" \
+    --update-secrets "${name}=$(secret_name "$name"):latest" "${more[@]}" \
+    --update-labels "speech-key-set=$(date +%s)"
+
+  local url; url="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')"
+  if curl -fsS --max-time 20 "$url/speech/available" | grep -q '"preferred":true'; then
+    say "Done. The key is saved and voice input is on."
+  else
+    echo "The key is saved, but the API isn't using it yet. Merge the speech-to-text change on GitHub and let it deploy."
+  fi
+}
+
+sarvam() {
+  ask_speech_key Sarvam
+  speech_header api-subscription-key
   local answer
-  answer="$(curl -sS --max-time 30 -o "$WORK/sarvam.json" -w '%{http_code}' https://api.sarvam.ai/speech-to-text \
-    -H @"$WORK/sarvam.header" -F model=saaras:v4 -F mode=transcribe -F language_code=en-IN \
+  answer="$(curl -sS --max-time 30 -o "$WORK/speech.json" -w '%{http_code}' https://api.sarvam.ai/speech-to-text \
+    -H @"$WORK/speech.header" -F model=saaras:v4 -F mode=transcribe -F language_code=en-IN \
     -F "file=@$WORK/silence.wav;type=audio/wav")" || true
   case "$answer" in
     200) echo "  It works." ;;
     401|403) echo "Sarvam refused that key. Copy it again from dashboard.sarvam.ai. Nothing was changed."; exit 1 ;;
     402) echo "The key is right, but the Sarvam account has no credit left. Add some, then run this again. Nothing was changed."; exit 1 ;;
-    *) echo "Sarvam answered ${answer:-nothing}. Nothing was changed. Its answer:"; head -c 400 "$WORK/sarvam.json" 2>/dev/null; echo; exit 1 ;;
+    *) speech_puzzle Sarvam "$answer" ;;
   esac
+  save_speech_key SARVAM_API_KEY
+}
 
-  # Everything but the old key, then the new one
-  (umask 077; { grep -v '^SARVAM_API_KEY=' "$ENV_FILE" || true; } > "$WORK/api.env")
-  printf 'SARVAM_API_KEY=%s\n' "$key" >> "$WORK/api.env"
-  cat "$WORK/api.env" > "$ENV_FILE"
+azure_speech() {
+  local region="${AZURE_SPEECH_REGION:-}"
+  [ -n "$region" ] || read -rp "Azure region of the Speech resource [centralindia]: " region || true
+  # "Central India" as the portal shows it -> centralindia
+  region="$(printf '%s' "${region:-centralindia}" | tr -d '[:space:]' | tr 'A-Z' 'a-z')"
+  [[ "$region" =~ ^[a-z0-9]+$ ]] || { echo "That isn't an Azure region. Nothing was changed."; exit 1; }
 
-  say "Saving it in Secret Manager"
-  put_secret SARVAM_API_KEY "$WORK/sarvam.key" "$API_SA"
+  ask_speech_key "Azure Speech"
+  speech_header Ocp-Apim-Subscription-Key
+  local answer
+  answer="$(curl -sS --max-time 30 -o "$WORK/speech.json" -w '%{http_code}' \
+    "https://${region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=ta-IN" \
+    -H @"$WORK/speech.header" -H 'Content-Type: audio/wav; codecs=audio/pcm; samplerate=16000' \
+    -H 'Accept: application/json' --data-binary "@$WORK/silence.wav")" || true
+  case "$answer" in
+    200) echo "  It works." ;;
+    401) echo "Azure refused that key for ${region}. Copy KEY 1 again, and check the region next to it. Nothing was changed."; exit 1 ;;
+    403|429) echo "Azure knows the key but is refusing requests, usually because this month's free hours are used up. Nothing was changed."; exit 1 ;;
+    *) speech_puzzle Azure "$answer" ;;
+  esac
+  save_speech_key AZURE_SPEECH_KEY "AZURE_SPEECH_REGION=${region}"
+}
 
-  # The label changes every time, so the API restarts and reads a replaced key
-  say "Giving it to the API"
-  gc run services update "$SERVICE" --region "$REGION" \
-    --update-secrets "SARVAM_API_KEY=$(secret_name SARVAM_API_KEY):latest" \
-    --update-labels "sarvam-key-set=$(date +%s)"
-
-  local url; url="$(gc run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')"
-  if curl -fsS --max-time 20 "$url/speech/available" | grep -q '"preferred":true'; then
-    say "Done. Voice input now uses Sarvam."
-  else
-    echo "The key is saved, but the API isn't using it yet. Merge the Sarvam change on GitHub and let it deploy."
-  fi
+speech_puzzle() {  # speech_puzzle NAME HTTP_CODE
+  echo "$1 answered ${2:-nothing}. Nothing was changed. Its answer:"
+  head -c 400 "$WORK/speech.json" 2>/dev/null; echo
+  exit 1
 }
 
 build_websites() {
@@ -1094,6 +1144,7 @@ ci_websites() {  # run by .github/workflows/deploy.yml, after npm ci
 
 case "${1:-}" in
   setup|secrets|backend|backup|frontend|alerts|spending|maps|sarvam|database) "$1" ;;
+  azure-speech) azure_speech ;;
   copy-db) copy_db ;;
   switch-db) switch_db ;;
   retire-old) retire_old ;;
@@ -1103,5 +1154,5 @@ case "${1:-}" in
   ci-api) ci_api ;;
   ci-websites) ci_websites ;;
   all) setup; secrets; backend; backup; frontend; alerts ;;
-  *) sed -n '2,39p' "$0"; exit 1 ;;
+  *) sed -n '2,41p' "$0"; exit 1 ;;
 esac

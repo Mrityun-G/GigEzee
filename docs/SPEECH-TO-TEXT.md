@@ -1,43 +1,64 @@
-# Speech-to-text (Sarvam)
+# Speech-to-text (Azure)
 
 The voice buttons in the customer app (home, search and GigEzee AI) record a
-clip of up to 25 seconds, and the API sends it to
-[Sarvam](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe) to
-turn into words, in English, Tamil or Kannada. The recording isn't stored by
-GigEzee.
+clip of up to 25 seconds. The API sends it to
+[Microsoft Azure Speech](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/rest-speech-to-text-short)
+to turn into words, in English, Tamil or Kannada. GigEzee doesn't store the
+recording.
 
 ## Turn it on
 
-1. Sign in at [dashboard.sarvam.ai](https://dashboard.sarvam.ai) and make an API
-   key. Copy it. Never paste it in a chat, a screenshot or the repository.
-2. In [Cloud Shell](https://console.cloud.google.com/?project=gigezee-518310&cloudshell=true),
+1. In the [Azure portal](https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices),
+   create a **Speech service**:
+   - Region: **Central India**
+   - Pricing tier: **Free F0**. The other one, Standard S0, charges from the
+     first minute.
+2. Open it, go to **Keys and Endpoint** and copy **KEY 1**. Never paste it in a
+   chat, a screenshot or the repository.
+3. In [Cloud Shell](https://console.cloud.google.com/?project=gigezee-518310&cloudshell=true),
    once this is merged to `main` and deployed:
 
    ```bash
-   cd ~/GigEzee && git checkout main && git pull && bash deploy/gcp/deploy.sh sarvam
+   cd ~/GigEzee && git checkout main && git pull && bash deploy/gcp/deploy.sh azure-speech
    ```
 
-3. Paste the key when asked. It stays hidden while you paste.
+4. Press Enter for the region, then paste the key. It stays hidden while you
+   paste.
 
-The step checks the key with Sarvam first, and changes nothing if Sarvam refuses
+The step checks the key with Azure first, and changes nothing if Azure refuses
 it. It then saves the key in `backend/.env` and Secret Manager and restarts the
 API with it. To replace the key, run the same step again.
 
 The websites switch as soon as they are next opened. So do Android apps, which
-already record: no rebuild is needed for them to use Sarvam.
+already record: they don't need a rebuild.
 
-## When it isn't used
+## What the free plan gives
 
-- Until the key is added, everything works as before: the browser's own speech
+- [5 hours of audio a month](https://azure.microsoft.com/en-in/pricing/details/speech),
+  about 1,800 requests of 10 seconds.
+- [One request at a time](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-services-quotas-and-limits),
+  so clips wait in line, for up to 10 seconds.
+- Past the 5 hours, Azure refuses requests until the next month instead of
+  charging.
+
+Checked 26 December 2026.
+
+## When Azure isn't used
+
+- Without an Azure key, everything works as before: the browser's own speech
   recognition on the websites, and Gnani in the Android app.
-- If Sarvam is down or out of credit, the next tap on the websites uses the
-  browser's own recognition. The Android app asks people to type.
+- If Azure fails or its free hours run out, the next tap on the websites uses
+  the browser's own recognition. The Android app can't listen for itself, so its
+  clip goes to Sarvam or Gnani if they have a key. **Those charge for it.**
 - People who aren't signed in use the browser's own recognition.
-- Phone bookings (Twilio) recognise speech themselves and don't use Sarvam. The
-  phone booking simulator uses the browser.
+- Phone bookings (Twilio) recognise speech themselves. The phone booking
+  simulator uses the browser.
 
-## What it costs
+## Sarvam instead
 
-₹0.49 a minute plus GST, counted by the second, with ₹100 of free credit for a
-new account ([Sarvam's prices](https://docs.sarvam.ai/api/pricing.md), checked
-26 December 2026). A 10-second request is about 8 paise.
+[Sarvam](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe) is
+built in too: `bash deploy/gcp/deploy.sh sarvam` asks for a key from
+[dashboard.sarvam.ai](https://dashboard.sarvam.ai). It costs ₹0.49 a minute plus
+GST, with ₹100 of free credit for a new account
+([prices](https://docs.sarvam.ai/api/pricing.md)). While Azure has a key, Sarvam
+is only asked when Azure fails.

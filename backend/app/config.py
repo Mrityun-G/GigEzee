@@ -138,11 +138,22 @@ if IS_PRODUCTION and FAKE_AI:
         "Set COHERE_API_KEY (or ANTHROPIC_API_KEY) and unset GIGEZEE_FAKE_AI for real diagnoses."
     )
 
-# Sarvam (api.sarvam.ai) speech to text, for every voice button in the app
+# Speech to text for the app's voice buttons. The first of these with a key
+# is used (app/speech_to_text.py).
+#
+# Microsoft Azure Speech: free hours each month on its F0 plan
+AZURE_SPEECH_KEY = os.getenv("AZURE_SPEECH_KEY", "").strip()
+AZURE_SPEECH_REGION = os.getenv("AZURE_SPEECH_REGION", "").strip().lower() or "centralindia"
+
+# It becomes part of the address the key and recordings are sent to
+if not AZURE_SPEECH_REGION.isalnum():
+    raise RuntimeError("AZURE_SPEECH_REGION must be a region name such as centralindia")
+
+# Sarvam (api.sarvam.ai)
 SARVAM_API_KEY = os.getenv("SARVAM_API_KEY", "").strip()
 
-# Gnani (api.vachana.ai), used only while SARVAM_API_KEY is unset, and only
-# where the browser cannot listen for itself.
+# Gnani (api.vachana.ai). On its own, used only where the browser cannot
+# listen for itself.
 GNANI_API_KEY = os.getenv("GNANI_API_KEY", "").strip()
 
 RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID")

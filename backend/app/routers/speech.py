@@ -1,7 +1,7 @@
 """
 Turning a recorded clip into words.
 
-With Sarvam set up, every voice button in the app comes here. Without it,
+With Azure or Sarvam set up, every voice button in the app comes here. Without it,
 only devices whose browser cannot listen for itself do: the Android app,
 where WebView has no SpeechRecognition.
 
@@ -25,7 +25,7 @@ from app.gnani import (
     SpeechUnavailable,
 )
 from app.models.user import User
-from app.speech_to_text import is_configured, transcribe, uses_sarvam
+from app.speech_to_text import is_configured, is_preferred, transcribe
 
 logger = logging.getLogger("gigezee.speech")
 
@@ -41,7 +41,7 @@ def speech_available():
     """
     return {
         "available": is_configured(),
-        "preferred": uses_sarvam(),
+        "preferred": is_preferred(),
         "languages": sorted(LANGUAGE_CODES),
     }
 
@@ -53,6 +53,9 @@ async def transcribe_speech(
     # The words to weight, from the same keyword list the app matches
     # on, comma-separated. Optional.
     bias: Optional[str] = Form(None),
+    # The device can listen for itself if this fails, so only the first
+    # speech service is tried
+    can_listen: bool = Form(False),
     caller: User = Depends(require_user)
 ):
     if audio.content_type and audio.content_type.split(";")[0] not in ACCEPTED_TYPES:
@@ -74,6 +77,7 @@ async def transcribe_speech(
             transcribe,
             data,
             audio.content_type,
+            only_first=can_listen,
             language=language,
             bias=bias.split(",") if bias else None,
             filename=audio.filename or "speech.webm"

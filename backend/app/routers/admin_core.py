@@ -32,7 +32,7 @@ from app.authz import (
     require_admin, require_permission,
 )
 from app.config import (
-    ALLOWED_ORIGINS, ANTHROPIC_API_KEY, COHERE_API_KEY, COMPLAINT_RESPONSE_HOURS,
+    ALLOWED_ORIGINS, ANTHROPIC_API_KEY, AZURE_SPEECH_KEY, COHERE_API_KEY, COMPLAINT_RESPONSE_HOURS,
     ESCALATION_SWEEP_MINUTES, ESCALATIONS_FROM, FAKE_AI, GNANI_API_KEY, SARVAM_API_KEY,
     IVR_PHONE_NUMBER, IVR_PUBLIC_URL, JOB_FINISH_GRACE_HOURS,
     JOB_START_GRACE_HOURS, PARTNER_PRESENCE_MINUTES, RAZORPAY_KEY_ID,
@@ -1163,6 +1163,13 @@ def system_status(
     else:
         storage_state, storage_detail = "off", "Neither Google Cloud Storage nor Supabase is set up"
 
+    # In the order they are asked (app/speech_to_text.py)
+    speech_services = [
+        name for name, key in (
+            ("Azure", AZURE_SPEECH_KEY), ("Sarvam", SARVAM_API_KEY), ("Gnani", GNANI_API_KEY)
+        ) if key
+    ]
+
     integrations = [
         integration(
             "firebase_auth", "Firebase sign-in",
@@ -1212,14 +1219,12 @@ def system_status(
             "Reading customers' photos of a problem",
         ),
         integration(
-            "speech", "Gnani speech to text" if GNANI_API_KEY and not SARVAM_API_KEY else "Sarvam speech to text",
-            "ok" if (SARVAM_API_KEY or GNANI_API_KEY) else "off",
+            "speech", f"{speech_services[0] if speech_services else 'Azure'} speech to text",
+            "ok" if speech_services else "off",
             (
-                "API key set" if SARVAM_API_KEY
-                else (
-                    "SARVAM_API_KEY isn't set, so Gnani is still used" if GNANI_API_KEY
-                    else "SARVAM_API_KEY isn't set; the Android app falls back to typing"
-                )
+                "API key set" + (f"; {' and '.join(speech_services[1:])} if it fails" if speech_services[1:] else "")
+                if speech_services
+                else "AZURE_SPEECH_KEY isn't set; the Android app falls back to typing"
             ),
             "Voice input in the customer app",
         ),
@@ -1324,7 +1329,7 @@ def system_status(
 
 SECRET_NAMES = (
     "DATABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "RAZORPAY_KEY_SECRET",
-    "TWILIO_AUTH_TOKEN", "COHERE_API_KEY", "ANTHROPIC_API_KEY", "SARVAM_API_KEY", "GNANI_API_KEY",
+    "TWILIO_AUTH_TOKEN", "COHERE_API_KEY", "ANTHROPIC_API_KEY", "AZURE_SPEECH_KEY", "SARVAM_API_KEY", "GNANI_API_KEY",
     "FIREBASE_SERVICE_ACCOUNT",
 )
 

@@ -21,7 +21,7 @@ The older Vercel addresses (koodam-app.vercel.app and gigezee-admin-portal.verce
 - **Payments, Ledger & Partner Payouts** — Razorpay checkout and webhook verification, cash job confirmation, refunds, an append-only financial ledger, configurable trust fee and platform commission, and partner payouts/withdrawals via Razorpay Route and RazorpayX.
 - **Offline Phone Booking (IVR)** — Twilio-powered voice booking flow for customers without smartphones.
 - **In-App Chat & Video Calling** — Real-time order chat and WebRTC video calls (with optional TURN relay configuration).
-- **Multi-Language & Voice Support** — UI translations for **English**, **Tamil**, and **Kannada** (`src/lib/translations.js`), plus voice input (Sarvam speech-to-text, see `docs/SPEECH-TO-TEXT.md`).
+- **Multi-Language & Voice Support** — UI translations for **English**, **Tamil**, and **Kannada** (`src/lib/translations.js`), plus voice input (Azure Speech, Sarvam or Gnani, see `docs/SPEECH-TO-TEXT.md`).
 - **Book for Family & Referrals** — Book services on behalf of children, parents, or relatives, plus customer and partner referral flows.
 - **Trust, Safety & Staff Governance** — Partner KYC review (Aadhaar, PAN, Voter ID, police certificate), working hours, strikes/suspensions, customer complaints & disputes, role-based admin permissions, staff MFA recovery codes, and audit logs.
 - **Android APKs** — Packaged with Capacitor (`in.gigezee.app` for customers, `in.gigezee.partner` for partners) to build separate Customer (`gigezee-member.apk`) and Partner (`gigezee-partner.apk`) Android builds.
@@ -33,7 +33,7 @@ The older Vercel addresses (koodam-app.vercel.app and gigezee-admin-portal.verce
 - **Frontend:** React 18, Vite 6, Tailwind CSS 3, Google Maps, Leaflet / React-Leaflet, Lucide Icons, Capacitor 8 (Android)
 - **Backend:** FastAPI, Uvicorn, SQLAlchemy 2, Pydantic, Python
 - **Auth, Data & Storage:** Firebase Authentication, Firebase Realtime Database, Firebase Storage, Supabase (PostgreSQL & Storage)
-- **Integrations:** Razorpay / RazorpayX, Twilio (SMS & IVR), Cohere Vision / Anthropic Claude, Sarvam Speech-to-Text
+- **Integrations:** Razorpay / RazorpayX, Twilio (SMS & IVR), Cohere Vision / Anthropic Claude, Azure Speech-to-Text
 - **Testing:** Node test runner, Python test suites (`backend/tests/`), Playwright (`test:e2e`), Firebase Emulator rules tests (`test:rules`)
 
 ---
@@ -66,7 +66,7 @@ Copy the example environment files and fill in your credentials:
 - Frontend: copy `.env.example` to `.env`
 - Backend: copy `backend/.env.example` to `backend/.env`
 
-> Never put server secrets (`DATABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `RAZORPAY_KEY_SECRET`, `COHERE_API_KEY`, `ANTHROPIC_API_KEY`, `SARVAM_API_KEY`, `GNANI_API_KEY`, `TWILIO_AUTH_TOKEN`, `GIGEZEE_SECRET_KEY`) in `.env` `VITE_*` variables—they belong in `backend/.env`.
+> Never put server secrets (`DATABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `RAZORPAY_KEY_SECRET`, `COHERE_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_SPEECH_KEY`, `SARVAM_API_KEY`, `GNANI_API_KEY`, `TWILIO_AUTH_TOKEN`, `GIGEZEE_SECRET_KEY`) in `.env` `VITE_*` variables—they belong in `backend/.env`.
 
 ### 2. Run the Backend
 
