@@ -106,7 +106,7 @@ export const DiagnoseScreen = () => {
   // Speaking is easier than typing for most members this is built for.
   // Each finished phrase goes into the message box, so they can check
   // it and send it like a typed one.
-  const { listening, interim, transcribing, mode, start, stop, supported } =
+  const { listening, interim, transcribing, mode, start, stop, takeWords, supported } =
     useSpeechInput({
       language,
       onFinal: (phrase) =>
@@ -156,7 +156,13 @@ export const DiagnoseScreen = () => {
     }
   };
 
-  const choosePhoto = (event) => {
+  // Opening the camera ends the recording; its words land in the box
+  const openPicker = (inputRef) => {
+    stop();
+    inputRef.current?.click();
+  };
+
+  const choosePhoto = async (event) => {
     const file = event.target.files?.[0];
     // Let the same photo be picked again after clearing it
     event.target.value = '';
@@ -168,10 +174,15 @@ export const DiagnoseScreen = () => {
       return;
     }
 
-    stop();
+    setPhoto(file);
+    setPreview(URL.createObjectURL(file));
+    setThinking(true);
 
-    // Anything typed but not sent yet still counts
-    const pending = draft.trim().slice(0, Math.max(room, 0));
+    // Words said just before the photo may still be on their way
+    const heard = await takeWords();
+
+    // Anything typed or said but not sent yet still counts
+    const pending = `${draft.trim()} ${heard}`.trim().slice(0, Math.max(room, 0));
     const said = pending ? [...notes, pending] : notes;
 
     if (pending) {
@@ -179,8 +190,6 @@ export const DiagnoseScreen = () => {
       setDraft('');
     }
 
-    setPhoto(file);
-    setPreview(URL.createObjectURL(file));
     analyse(file, said.join(' ').slice(0, MAX_NOTE));
   };
 
@@ -193,7 +202,7 @@ export const DiagnoseScreen = () => {
   };
 
   const newChat = () => {
-    stop();
+    takeWords();
     anotherPhoto();
     setNotes([]);
     setDraft('');
@@ -305,7 +314,7 @@ export const DiagnoseScreen = () => {
 
             <div className="flex flex-col gap-1.5 w-56 max-w-full">
               <button
-                onClick={() => cameraInputRef.current?.click()}
+                onClick={() => openPicker(cameraInputRef)}
                 className="w-full py-3 rounded-xl bg-[#ff6a00] hover:bg-[#a14000] text-white text-sm font-bold active:scale-95 transition-all flex items-center justify-center gap-2"
               >
                 <span className="material-symbols-outlined text-[20px]">
@@ -315,7 +324,7 @@ export const DiagnoseScreen = () => {
               </button>
 
               <button
-                onClick={() => galleryInputRef.current?.click()}
+                onClick={() => openPicker(galleryInputRef)}
                 className="w-full py-2.5 rounded-xl bg-white border border-slate-200 text-[#4e5c92] text-xs font-bold active:scale-95 transition-all flex items-center justify-center gap-1.5"
               >
                 <span className="material-symbols-outlined text-[18px]">
@@ -569,7 +578,7 @@ export const DiagnoseScreen = () => {
           >
             <button
               type="button"
-              onClick={() => cameraInputRef.current?.click()}
+              onClick={() => openPicker(cameraInputRef)}
               aria-label="Take a photo"
               title="Take a photo"
               className="w-10 h-10 rounded-full bg-[#eff4ff] text-[#a14000] flex items-center justify-center shrink-0 active:scale-95"

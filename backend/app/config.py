@@ -138,8 +138,11 @@ if IS_PRODUCTION and FAKE_AI:
         "Set COHERE_API_KEY (or ANTHROPIC_API_KEY) and unset GIGEZEE_FAKE_AI for real diagnoses."
     )
 
-# Gnani (api.vachana.ai) speech to text, used only where the browser
-# cannot listen for itself. Unset means the app falls back to typing.
+# Sarvam (api.sarvam.ai) speech to text, for every voice button in the app
+SARVAM_API_KEY = os.getenv("SARVAM_API_KEY", "").strip()
+
+# Gnani (api.vachana.ai), used only while SARVAM_API_KEY is unset, and only
+# where the browser cannot listen for itself.
 GNANI_API_KEY = os.getenv("GNANI_API_KEY", "").strip()
 
 RAZORPAY_KEY_ID = os.getenv("RAZORPAY_KEY_ID")

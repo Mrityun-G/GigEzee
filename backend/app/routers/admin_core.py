@@ -33,7 +33,7 @@ from app.authz import (
 )
 from app.config import (
     ALLOWED_ORIGINS, ANTHROPIC_API_KEY, COHERE_API_KEY, COMPLAINT_RESPONSE_HOURS,
-    ESCALATION_SWEEP_MINUTES, ESCALATIONS_FROM, FAKE_AI, GNANI_API_KEY,
+    ESCALATION_SWEEP_MINUTES, ESCALATIONS_FROM, FAKE_AI, GNANI_API_KEY, SARVAM_API_KEY,
     IVR_PHONE_NUMBER, IVR_PUBLIC_URL, JOB_FINISH_GRACE_HOURS,
     JOB_START_GRACE_HOURS, PARTNER_PRESENCE_MINUTES, RAZORPAY_KEY_ID,
     RAZORPAY_KEY_SECRET, RAZORPAY_TEST_MODE, RAZORPAYX_ACCOUNT_NUMBER,
@@ -1212,10 +1212,16 @@ def system_status(
             "Reading customers' photos of a problem",
         ),
         integration(
-            "gnani", "Gnani speech to text",
-            "ok" if GNANI_API_KEY else "off",
-            "API key set" if GNANI_API_KEY else "GNANI_API_KEY isn't set; the Android app falls back to typing",
-            "Voice input inside the Android app",
+            "speech", "Gnani speech to text" if GNANI_API_KEY and not SARVAM_API_KEY else "Sarvam speech to text",
+            "ok" if (SARVAM_API_KEY or GNANI_API_KEY) else "off",
+            (
+                "API key set" if SARVAM_API_KEY
+                else (
+                    "SARVAM_API_KEY isn't set, so Gnani is still used" if GNANI_API_KEY
+                    else "SARVAM_API_KEY isn't set; the Android app falls back to typing"
+                )
+            ),
+            "Voice input in the customer app",
         ),
         integration(
             "twilio_ivr", "Phone booking (Twilio)",
@@ -1318,7 +1324,7 @@ def system_status(
 
 SECRET_NAMES = (
     "DATABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "RAZORPAY_KEY_SECRET",
-    "TWILIO_AUTH_TOKEN", "COHERE_API_KEY", "ANTHROPIC_API_KEY", "GNANI_API_KEY",
+    "TWILIO_AUTH_TOKEN", "COHERE_API_KEY", "ANTHROPIC_API_KEY", "SARVAM_API_KEY", "GNANI_API_KEY",
     "FIREBASE_SERVICE_ACCOUNT",
 )
 

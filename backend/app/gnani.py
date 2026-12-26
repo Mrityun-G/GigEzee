@@ -1,7 +1,8 @@
 """
 Speech to text through Gnani (api.vachana.ai).
 
-Used as the fallback for devices where the browser cannot listen. Android
+Only used while SARVAM_API_KEY is unset (see app/speech_to_text.py), as
+the fallback for devices where the browser cannot listen. Android
 WebView has no SpeechRecognition, so inside the packaged app the mic is
 dead: the member records a clip instead, it comes here, and the
 transcript goes back. Where the browser *can* listen it still does, free
@@ -54,6 +55,10 @@ MAX_BIAS_WORDS = 40
 
 class SpeechUnavailable(RuntimeError):
     """Transcription couldn't be done; the message is safe to show."""
+
+
+class NothingHeard(SpeechUnavailable):
+    """The service works, but there were no words in the recording."""
 
 
 def is_configured() -> bool:
@@ -116,7 +121,7 @@ def transcribe(
         )
 
     if not audio:
-        raise SpeechUnavailable("No audio was recorded. Please try again.")
+        raise NothingHeard("No audio was recorded. Please try again.")
 
     if len(audio) > MAX_BYTES:
         raise SpeechUnavailable(
@@ -159,7 +164,7 @@ def transcribe(
         transcript = (body or {}).get("transcript")
 
         if not transcript:
-            raise SpeechUnavailable(
+            raise NothingHeard(
                 "Nothing was heard. Please speak a little louder and retry."
             )
 

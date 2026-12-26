@@ -1,9 +1,9 @@
 """
 Turning a recorded clip into words.
 
-Only used by devices whose browser cannot listen for itself - inside the
-Android app, where WebView has no SpeechRecognition. Everywhere else the
-browser still does it, free and live.
+With Sarvam set up, every voice button in the app comes here. Without it,
+only devices whose browser cannot listen for itself do: the Android app,
+where WebView has no SpeechRecognition.
 
 Signed in on purpose: a recording is somebody's voice describing a fault
 in their home, and an open endpoint here would also be a free
@@ -14,17 +14,18 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 
 from app.authz import require_user
 from app.gnani import (
     ACCEPTED_TYPES,
-    MAX_BYTES as GNANI_MAX_BYTES,
     LANGUAGE_CODES,
+    MAX_BYTES,
+    NothingHeard,
     SpeechUnavailable,
-    is_configured,
-    transcribe,
 )
 from app.models.user import User
+from app.speech_to_text import is_configured, transcribe, uses_sarvam
 
 logger = logging.getLogger("gigezee.speech")
 
@@ -34,11 +35,13 @@ router = APIRouter(prefix="/speech", tags=["Speech"])
 @router.get("/available")
 def speech_available():
     """
-    Whether the recorded-clip fallback can be used at all. The app asks
-    before showing a mic it would not be able to honour.
+    Whether recorded clips can be transcribed at all. The app asks before
+    showing a mic it would not be able to honour. `preferred` tells it to
+    record even where the browser has its own speech recognition.
     """
     return {
         "available": is_configured(),
+        "preferred": uses_sarvam(),
         "languages": sorted(LANGUAGE_CODES),
     }
 
@@ -59,21 +62,26 @@ async def transcribe_speech(
         )
 
     # One byte past the speech service's own limit is enough to refuse it
-    data = await audio.read(GNANI_MAX_BYTES + 1)
+    data = await audio.read(MAX_BYTES + 1)
 
-    if len(data) > GNANI_MAX_BYTES:
+    if len(data) > MAX_BYTES:
         raise HTTPException(status_code=400, detail="That recording is too long. Please try a shorter one.")
 
     try:
-        transcript = transcribe(
+        # In a thread: the wait for the speech service must not hold up
+        # every other request
+        transcript = await run_in_threadpool(
+            transcribe,
             data,
             audio.content_type,
             language=language,
             bias=bias.split(",") if bias else None,
             filename=audio.filename or "speech.webm"
         )
+    except NothingHeard as error:
+        raise HTTPException(status_code=422, detail=str(error))
     except SpeechUnavailable as error:
-        # 503 rather than 500: the app treats it as "fall back to typing"
+        # 503 rather than 500: the app treats it as "use another way in"
         raise HTTPException(status_code=503, detail=str(error))
 
     logger.info(

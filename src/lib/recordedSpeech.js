@@ -1,16 +1,15 @@
 import { authorizedFetch, BACKEND_URL } from './authorizedFetch';
 import { boostWords } from './voiceIntent';
 
-// Dictation for devices whose browser cannot listen.
+// Dictation through GigEzee's own server.
 //
-// Android WebView has no SpeechRecognition, so inside the packaged app
-// the mic button was dead and VoiceAssistant told people to "use Chrome
-// or Edge" — inside their own app. Here the clip is recorded with
-// MediaRecorder, sent to the backend, and transcribed by Gnani.
+// The clip is recorded with MediaRecorder, sent to the backend, and
+// transcribed there by Sarvam. Android WebView has no SpeechRecognition, so
+// this is the only way the packaged app can listen at all; elsewhere it is
+// used whenever the server says it is preferred.
 //
 // There are no interim words: the transcript arrives once, after they
-// stop. Measured 2026-10-21, a 7-second clip came back in 0.15-0.34s, so
-// the wait is short, but the caller should still show that it is working.
+// stop, so the caller should show that it is working.
 
 // Long enough to describe a fault, short enough to stay inside the
 // API's 30-second comfortable limit.
@@ -25,7 +24,7 @@ export const recordingSupported = () =>
   Boolean(navigator?.mediaDevices?.getUserMedia);
 
 // Whichever container this browser actually produces. Chrome and the
-// Android WebView give webm/opus; Safari gives mp4. Gnani accepts both.
+// Android WebView give webm/opus; Safari gives mp4. Sarvam accepts both.
 const pickMimeType = () => {
   const candidates = [
     'audio/webm;codecs=opus',
@@ -39,23 +38,37 @@ const pickMimeType = () => {
   ) || '';
 };
 
-// Whether the server can transcribe at all. Asked once and remembered,
-// so the app never offers a mic it cannot honour.
-let availability = null;
+// What the server offers: whether it can transcribe at all, and whether to
+// use it even where the browser can listen for itself. Remembered once it
+// has answered, so the app never offers a mic it cannot honour.
+const NO_SERVER_SPEECH = { available: false, preferred: false };
+let offer = null;
 
-export const serverSpeechAvailable = async () => {
-  if (availability !== null) {
-    return availability;
+export const serverSpeech = async () => {
+  if (offer) {
+    return offer;
   }
 
   try {
     const response = await fetch(`${BACKEND_URL}/speech/available`);
-    availability = response.ok && Boolean((await response.json())?.available);
-  } catch {
-    availability = false;
-  }
+    if (!response.ok) return NO_SERVER_SPEECH;
 
-  return availability;
+    const answer = await response.json();
+    offer = {
+      available: Boolean(answer?.available),
+      preferred: Boolean(answer?.available && answer?.preferred)
+    };
+    return offer;
+  } catch {
+    return NO_SERVER_SPEECH;
+  }
+};
+
+// The speech service failed: use the browser's own recognition, where it
+// has one, until the app is next opened
+export const stopPreferringServer = () => {
+  if (offer) offer = { ...offer, preferred: false };
+  return offer || NO_SERVER_SPEECH;
 };
 
 /**
@@ -63,9 +76,10 @@ export const serverSpeechAvailable = async () => {
  *
  * Returns { stop, cancel, done } — `done` resolves with the text, or
  * rejects with a message worth showing. `cancel` throws the clip away
- * without spending a request.
+ * without spending a request. `onSending` is called when the recording has
+ * ended and its words are on their way.
  */
-export const recordAndTranscribe = async ({ language = 'en' } = {}) => {
+export const recordAndTranscribe = async ({ language = 'en', onSending } = {}) => {
   if (!recordingSupported()) {
     throw new Error('This device cannot record audio. Please type instead.');
   }
@@ -125,6 +139,8 @@ export const recordAndTranscribe = async ({ language = 'en' } = {}) => {
       return;
     }
 
+    onSending?.();
+
     const form = new FormData();
     const extension = (recorder.mimeType || '').includes('mp4') ? 'mp4' : 'webm';
 
@@ -132,7 +148,7 @@ export const recordAndTranscribe = async ({ language = 'en' } = {}) => {
     form.append('language', language);
     // Weight the words the matcher looks for, so "geyser" and "MCB"
     // come back as themselves rather than as something near them
-    form.append('bias', boostWords().join(','));
+    form.append('bias', boostWords(language).join(','));
 
     try {
       const { transcript } = await authorizedFetch('/speech/transcribe', {
@@ -142,7 +158,9 @@ export const recordAndTranscribe = async ({ language = 'en' } = {}) => {
 
       settle((transcript || '').trim());
     } catch (error) {
-      fail(new Error(error.message || 'Could not transcribe that. Please type instead.'));
+      const failure = new Error(error.message || 'Could not transcribe that. Please type instead.');
+      failure.status = error.status;
+      fail(failure);
     }
   };
 
