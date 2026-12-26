@@ -4,7 +4,7 @@ import { boostWords } from './voiceIntent';
 // Dictation through GigEzee's own server.
 //
 // The clip is recorded with MediaRecorder, sent to the backend, and
-// transcribed there by Sarvam. Android WebView has no SpeechRecognition, so
+// transcribed there (docs/SPEECH-TO-TEXT.md). Android WebView has no SpeechRecognition, so
 // this is the only way the packaged app can listen at all; elsewhere it is
 // used whenever the server says it is preferred.
 //
@@ -24,7 +24,7 @@ export const recordingSupported = () =>
   Boolean(navigator?.mediaDevices?.getUserMedia);
 
 // Whichever container this browser actually produces. Chrome and the
-// Android WebView give webm/opus; Safari gives mp4. Sarvam accepts both.
+// Android WebView give webm/opus; Safari gives mp4. The server reads both.
 const pickMimeType = () => {
   const candidates = [
     'audio/webm;codecs=opus',
@@ -77,9 +77,10 @@ export const stopPreferringServer = () => {
  * Returns { stop, cancel, done } — `done` resolves with the text, or
  * rejects with a message worth showing. `cancel` throws the clip away
  * without spending a request. `onSending` is called when the recording has
- * ended and its words are on their way.
+ * ended and its words are on their way. `canListen` says the browser has its
+ * own recognition to fall back on.
  */
-export const recordAndTranscribe = async ({ language = 'en', onSending } = {}) => {
+export const recordAndTranscribe = async ({ language = 'en', canListen = false, onSending } = {}) => {
   if (!recordingSupported()) {
     throw new Error('This device cannot record audio. Please type instead.');
   }
@@ -146,6 +147,7 @@ export const recordAndTranscribe = async ({ language = 'en', onSending } = {}) =
 
     form.append('audio', blob, `speech.${extension}`);
     form.append('language', language);
+    form.append('can_listen', String(canListen));
     // Weight the words the matcher looks for, so "geyser" and "MCB"
     // come back as themselves rather than as something near them
     form.append('bias', boostWords(language).join(','));

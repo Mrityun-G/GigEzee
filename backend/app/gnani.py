@@ -1,8 +1,7 @@
 """
 Speech to text through Gnani (api.vachana.ai).
 
-Only used while SARVAM_API_KEY is unset (see app/speech_to_text.py), as
-the fallback for devices where the browser cannot listen. Android
+The last service tried (see app/speech_to_text.py), and the fallback for devices where the browser cannot listen. Android
 WebView has no SpeechRecognition, so inside the packaged app the mic is
 dead: the member records a clip instead, it comes here, and the
 transcript goes back. Where the browser *can* listen it still does, free

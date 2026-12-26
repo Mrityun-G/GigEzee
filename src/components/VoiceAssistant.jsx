@@ -8,7 +8,7 @@ import { useSpeechInput } from '../lib/useSpeechInput';
  * screen.
  *
  * Listening goes through useSpeechInput: a clip transcribed by the server
- * (Sarvam), or the browser's own recognition where the server isn't set up.
+ * (docs/SPEECH-TO-TEXT.md), or the browser's own recognition where the server isn't set up.
  */
 export const VoiceAssistant = ({ onResult }) => {
   const { showToast, language } = useApp();
