@@ -9,9 +9,6 @@ Hosted on Google Cloud (see [docs/DEPLOY-GOOGLE-CLOUD.md](docs/DEPLOY-GOOGLE-CLO
 - **API:** https://gigezee-api-157592341372.asia-south1.run.app/health
 
 The older Vercel addresses (koodam-app.vercel.app and gigezee-admin-portal.vercel.app) redirect to these sites; keep both Vercel projects so old links work.
-
-
-
 ## Key Features
 
 - **Customer, Partner & Admin Portals** — Dedicated flows for customers (`/`), service partners (`/partner` or `VITE_PORTAL=partner`), and staff operations (`src/admin` / `admin-portal/`).
