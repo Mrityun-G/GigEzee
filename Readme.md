@@ -9,8 +9,6 @@ Hosted on Google Cloud (see [docs/DEPLOY-GOOGLE-CLOUD.md](docs/DEPLOY-GOOGLE-CLO
 - **API:** https://gigezee-api-157592341372.asia-south1.run.app/health
 
 The older Vercel addresses (koodam-app.vercel.app and gigezee-admin-portal.vercel.app) redirect to these sites; keep both Vercel projects so old links work.
-## Key Features
-
 - **Customer, Partner & Admin Portals** — Dedicated flows for customers (`/`), service partners (`/partner` or `VITE_PORTAL=partner`), and staff operations (`src/admin` / `admin-portal/`).
 - **AI Problem Diagnosis** — Customers can photograph a repair issue for automated diagnosis and service matching powered by Cohere Command A Vision (`COHERE_API_KEY`, with Anthropic Claude via `ANTHROPIC_API_KEY` retained for future use and an optional canned dev mode via `GIGEZEE_FAKE_AI`).
 - **Live GPS Tracking & Nearby Map** — Real-time partner availability, neighborhood discovery, and live job tracking using Firebase Realtime Database and Google Maps (`VITE_GOOGLE_MAPS_API_KEY`, see `docs/GOOGLE-MAPS.md`), or Leaflet/OpenStreetMap with OSRM routing while no key is set.
